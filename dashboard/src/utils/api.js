@@ -65,6 +65,11 @@ export const agentsApi = {
     method: 'PATCH',
     body: JSON.stringify({ metadata }),
   }),
+  socksStatus: () => apiFetch('/agents/socks'),
+  setSocksTarget: (agent_id) => apiFetch('/agents/socks', {
+    method: 'POST',
+    body: JSON.stringify({ agent_id }),
+  }),
 };
 
 export const tasksApi = {
@@ -96,6 +101,7 @@ export const triggerBlobDownload = (blob, filename) => {
 };
 
 export const payloadsApi = {
+  config: () => apiFetch('/payloads/config'),
   generate: (config) => apiFetch('/payloads/generate', {
     method: 'POST',
     body: JSON.stringify(config),

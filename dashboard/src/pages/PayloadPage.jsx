@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { payloadsApi, API_BASE, triggerBlobDownload } from '../utils/api';
 import {
   Download,
@@ -51,6 +51,27 @@ const PayloadPage = () => {
   const [error, setError] = useState(null);
   const [showAdvanced, setShowAdvanced] = useState(false);
   const [agentName, setAgentName] = useState('svchost');
+  const [serverPskFp, setServerPskFp] = useState(null);
+  const [pskMismatch, setPskMismatch] = useState(false);
+
+  useEffect(() => {
+    payloadsApi.config().then((cfg) => setServerPskFp(cfg.pskFingerprint)).catch(() => {});
+  }, []);
+
+  useEffect(() => {
+    if (!serverPskFp || !window.crypto?.subtle) {
+      setPskMismatch(false);
+      return;
+    }
+    let active = true;
+    const data = new TextEncoder().encode(psk);
+    window.crypto.subtle.digest('SHA-256', data).then((buf) => {
+      if (!active) return;
+      const hex = Array.from(new Uint8Array(buf)).map((b) => b.toString(16).padStart(2, '0')).join('').slice(0, 12);
+      setPskMismatch(hex !== serverPskFp);
+    }).catch(() => {});
+    return () => { active = false; };
+  }, [psk, serverPskFp]);
 
   const startLogSimulation = () => {
     const logs = [
@@ -342,6 +363,13 @@ const PayloadPage = () => {
                 ))
               )}
             </div>
+
+            {pskMismatch && (
+              <div style={{ padding: '8px 10px', borderRadius: 4, border: '1px solid rgba(245,158,11,0.35)', background: 'rgba(245,158,11,0.08)', display: 'flex', alignItems: 'center', gap: 8, fontSize: 11, color: 'var(--color-warning)' }}>
+                <AlertCircle size={14} style={{ flexShrink: 0 }} />
+                <span>Encryption PSK does not match the active server PSK (fingerprint <code style={{ fontFamily: 'var(--font-mono)' }}>{serverPskFp}</code>). The built agent will fail decryption unless the server PSK matches.</span>
+              </div>
+            )}
 
             {result && (
               <div style={{ padding: '10px 12px', borderRadius: 4, border: '1px solid rgba(16,185,129,0.3)', background: 'rgba(16,185,129,0.06)', display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12 }}>

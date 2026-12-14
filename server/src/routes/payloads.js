@@ -4,13 +4,27 @@ const { execFile } = require('child_process');
 const path = require('path');
 const fs = require('fs');
 const { v4: uuidv4 } = require('uuid');
+const crypto = require('crypto');
 const { verifyToken } = require('../middleware/auth');
+const { PSK } = require('../config/crypto');
 
 // Directory for generated payloads
 const PAYLOAD_DIR = path.join(__dirname, '../../payloads');
 if (!fs.existsSync(PAYLOAD_DIR)) {
   fs.mkdirSync(PAYLOAD_DIR, { recursive: true });
 }
+
+/**
+ * GET /api/payloads/config
+ * Returns non-secret server payload defaults (PSK fingerprint)
+ */
+router.get('/config', verifyToken, (req, res) => {
+  const pskFingerprint = crypto.createHash('sha256').update(PSK).digest('hex').slice(0, 12);
+  res.json({
+    pskFingerprint,
+    isDefaultPsk: PSK === 'bytecode-c2-project-secret-key!!',
+  });
+});
 
 /**
  * POST /api/payloads/generate

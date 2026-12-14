@@ -12,6 +12,7 @@ router.use((req, res, next) => {
 });
 
 const wsManager = require('../utils/wsManager');
+const socksManager = require('../utils/socksManager');
 
 /**
  * GET /api/agents
@@ -45,6 +46,25 @@ router.get('/stats', verifyToken, (req, res) => {
   } catch (err) {
     res.status(500).json({ error: 'Failed to fetch stats' });
   }
+});
+
+/**
+ * GET /api/agents/socks
+ * Get SOCKS5 pivot status
+ * Auth: JWT (operator)
+ */
+router.get('/socks', verifyToken, (req, res) => {
+  res.json(socksManager.getStatus());
+});
+
+/**
+ * POST /api/agents/socks
+ * Set active SOCKS5 pivot target agent
+ * Auth: JWT (operator)
+ */
+router.post('/socks', verifyToken, (req, res) => {
+  const { agent_id } = req.body;
+  res.json(socksManager.setTargetAgent(agent_id || null));
 });
 
 /**

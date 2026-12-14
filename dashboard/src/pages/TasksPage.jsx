@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { Terminal, Search, RefreshCw, Clock, CheckCircle2, XCircle, ChevronRight, Monitor } from 'lucide-react';
 import { tasksApi } from '../utils/api';
+import { useOperatorEvents } from '../utils/useOperatorEvents';
 import { formatDistanceToNow } from 'date-fns';
 import { Link } from 'react-router-dom';
 
@@ -47,6 +48,10 @@ const TasksPage = () => {
     const interval = setInterval(load, 5000);
     return () => { active = false; clearInterval(interval); };
   }, []);
+
+  useOperatorEvents(() => {
+    fetchTasks();
+  });
 
   const filtered = tasks.filter(t => {
     const matchSearch = t.id.toLowerCase().includes(searchQuery.toLowerCase()) ||

@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { Lock, User, Loader2, Terminal } from 'lucide-react';
+import { Lock, User, Loader2, Terminal, Layers, Minus, Square, X } from 'lucide-react';
 import { authApi } from '../utils/api';
 
 const LoginPage = () => {
@@ -9,6 +9,7 @@ const LoginPage = () => {
   const [loading,  setLoading]  = useState(false);
   const [error,    setError]    = useState('');
   const navigate = useNavigate();
+  const isElectron = typeof window !== 'undefined' && !!window.electronAPI?.isElectron;
 
   const handleLogin = async (e) => {
     e.preventDefault();
@@ -27,7 +28,29 @@ const LoginPage = () => {
   };
 
   return (
-    <div style={styles.shell}>
+    <div style={{ display: 'flex', flexDirection: 'column', height: '100vh', width: '100vw', overflow: 'hidden', background: '#080c10' }}>
+      <header className="desktop-titlebar">
+        <div className="titlebar-left">
+          <Layers size={12} style={{ color: 'var(--color-primary)' }} />
+          <span className="titlebar-brand">ByteCode</span>
+          <span className="titlebar-sep">/</span>
+          <span>Sign In</span>
+        </div>
+        {isElectron && (
+          <div className="titlebar-controls">
+            <button type="button" className="titlebar-btn" onClick={() => window.electronAPI.minimize()} title="Minimize">
+              <Minus size={12} />
+            </button>
+            <button type="button" className="titlebar-btn" onClick={() => window.electronAPI.maximize()} title="Maximize">
+              <Square size={10} />
+            </button>
+            <button type="button" className="titlebar-btn close" onClick={() => window.electronAPI.close()} title="Close">
+              <X size={12} />
+            </button>
+          </div>
+        )}
+      </header>
+      <div style={{ ...styles.shell, height: 'auto', flex: 1 }}>
       {/* ── Left panel ── */}
       <div style={styles.left}>
         <div style={styles.leftInner}>
@@ -131,6 +154,7 @@ const LoginPage = () => {
             </button>
           </form>
         </div>
+      </div>
       </div>
     </div>
   );

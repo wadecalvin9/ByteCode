@@ -10,15 +10,21 @@ import (
 	"time"
 
 	"bytecode-agent/internal/config"
+	"bytecode-agent/internal/crypto"
+	"bytecode-agent/internal/proxy"
 	"bytecode-agent/internal/pty"
 	"github.com/gorilla/websocket"
 )
+
+const wsReadWait = 60 * time.Second
 
 // WSMessage represents a message received over WebSocket
 type WSMessage struct {
 	Type      string       `json:"type"`
 	Payload   *TaskPayload `json:"payload,omitempty"`
 	SessionID string       `json:"session_id,omitempty"`
+	StreamID  string       `json:"stream_id,omitempty"`
+	Addr      string       `json:"addr,omitempty"`
 	Data      string       `json:"data,omitempty"`
 	Shell     string       `json:"shell,omitempty"`
 	Cols      int          `json:"cols,omitempty"`
@@ -27,13 +33,14 @@ type WSMessage struct {
 
 // WSClient handles the WebSocket connection to the server
 type WSClient struct {
-	Config     *config.Config
-	AgentID    string
-	APIKey     string
-	Conn       *websocket.Conn
-	TaskChan   chan *TaskPayload
-	PtyManager *pty.Manager
-	writeMu    sync.Mutex
+	Config       *config.Config
+	AgentID      string
+	APIKey       string
+	Conn         *websocket.Conn
+	TaskChan     chan *TaskPayload
+	PtyManager   *pty.Manager
+	SocksManager *proxy.StreamManager
+	writeMu      sync.Mutex
 }
 
 // NewWSClient creates a new WebSocket client
@@ -63,25 +70,44 @@ func NewWSClient(cfg *config.Config, agentID, apiKey string) *WSClient {
 		},
 	)
 
+	client.SocksManager = proxy.NewStreamManager(func(v interface{}) error {
+		return client.SendJSON(v)
+	})
+
 	return client
 }
 
-// SendJSON safely writes a JSON message over the WebSocket connection.
+// SendJSON safely writes a JSON message over the WebSocket connection (encrypted when PSK is configured).
 func (w *WSClient) SendJSON(v interface{}) error {
 	w.writeMu.Lock()
 	defer w.writeMu.Unlock()
 	if w.Conn == nil {
 		return fmt.Errorf("websocket not connected")
 	}
-	return w.Conn.WriteJSON(v)
+	raw, err := json.Marshal(v)
+	if err != nil {
+		return err
+	}
+	if len(w.Config.EncryptionKey) > 0 {
+		enc, err := crypto.Encrypt(raw, w.Config.EncryptionKey)
+		if err != nil {
+			return err
+		}
+		return w.Conn.WriteMessage(websocket.BinaryMessage, enc)
+	}
+	return w.Conn.WriteMessage(websocket.TextMessage, raw)
 }
 
 // Connect establishes the WebSocket connection
 func (w *WSClient) Connect() error {
 	serverURL := w.Config.GetServerURL()
 	wsURLStr := strings.Replace(serverURL, "http", "ws", 1) + "/ws/agent"
+	encFlag := "0"
+	if len(w.Config.EncryptionKey) > 0 {
+		encFlag = "1"
+	}
 
-	fullURL := fmt.Sprintf("%s?id=%s&key=%s", wsURLStr, w.AgentID, w.APIKey)
+	fullURL := fmt.Sprintf("%s?id=%s&key=%s&enc=%s", wsURLStr, w.AgentID, w.APIKey, encFlag)
 
 	log.Printf("[WS] Connecting to %s\n", wsURLStr)
 
@@ -89,6 +115,17 @@ func (w *WSClient) Connect() error {
 	if err != nil {
 		return err
 	}
+
+	_ = conn.SetReadDeadline(time.Now().Add(wsReadWait))
+	conn.SetPingHandler(func(appData string) error {
+		_ = conn.SetReadDeadline(time.Now().Add(wsReadWait))
+		w.writeMu.Lock()
+		defer w.writeMu.Unlock()
+		return conn.WriteControl(websocket.PongMessage, []byte(appData), time.Now().Add(5*time.Second))
+	})
+	conn.SetPongHandler(func(string) error {
+		return conn.SetReadDeadline(time.Now().Add(wsReadWait))
+	})
 
 	w.Conn = conn
 	go w.readLoop()
@@ -98,6 +135,7 @@ func (w *WSClient) Connect() error {
 func (w *WSClient) readLoop() {
 	defer func() {
 		w.PtyManager.CloseAll()
+		w.SocksManager.CloseAll()
 		w.writeMu.Lock()
 		if w.Conn != nil {
 			w.Conn.Close()
@@ -108,10 +146,20 @@ func (w *WSClient) readLoop() {
 	}()
 
 	for {
-		_, message, err := w.Conn.ReadMessage()
+		msgType, message, err := w.Conn.ReadMessage()
 		if err != nil {
 			log.Printf("[WS] Read error: %v\n", err)
 			return
+		}
+		_ = w.Conn.SetReadDeadline(time.Now().Add(wsReadWait))
+
+		if msgType == websocket.BinaryMessage && len(w.Config.EncryptionKey) > 0 {
+			decrypted, err := crypto.Decrypt(message, w.Config.EncryptionKey)
+			if err != nil {
+				log.Printf("[WS] Decryption error: %v\n", err)
+				continue
+			}
+			message = decrypted
 		}
 
 		var msg WSMessage
@@ -150,6 +198,18 @@ func (w *WSClient) readLoop() {
 		case "pty_close":
 			if msg.SessionID != "" {
 				w.PtyManager.Close(msg.SessionID)
+			}
+		case "socks_open":
+			if msg.StreamID != "" && msg.Addr != "" {
+				w.SocksManager.Open(msg.StreamID, msg.Addr)
+			}
+		case "socks_data":
+			if msg.StreamID != "" && msg.Data != "" {
+				w.SocksManager.Write(msg.StreamID, msg.Data)
+			}
+		case "socks_close":
+			if msg.StreamID != "" {
+				w.SocksManager.Close(msg.StreamID)
 			}
 		case "terminate":
 			log.Println("[WS] Termination command received from server. Exiting...")

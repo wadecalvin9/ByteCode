@@ -27,9 +27,12 @@ import {
   Download,
   Activity as ActivityIcon,
   Search,
-  Database
+  Database,
+  Upload,
+  X,
 } from 'lucide-react';
-import { agentsApi, tasksApi, API_BASE, triggerBlobDownload } from '../utils/api';
+import { agentsApi, tasksApi, triggerBlobDownload } from '../utils/api';
+import { useOperatorEvents } from '../utils/useOperatorEvents';
 import { format, formatDistanceToNow } from 'date-fns';
 import ConfirmDialog from '../components/ConfirmDialog';
 
@@ -90,6 +93,12 @@ const AgentDetailPage = () => {
   const [psSearchQuery, setPsSearchQuery] = useState('');
   const [netSearchQuery, setNetSearchQuery] = useState('');
   const [fileSearchQuery, setFileSearchQuery] = useState('');
+  const [psSort, setPsSort] = useState({ key: 'pid', dir: 'asc' });
+  const [netSort, setNetSort] = useState({ key: 'state', dir: 'asc' });
+  const [fileSort, setFileSort] = useState({ key: 'name', dir: 'asc' });
+  const [openTabs, setOpenTabs] = useState(() => {
+    try { return JSON.parse(localStorage.getItem('bytecode_open_tabs') || '[]'); } catch { return []; }
+  });
   const [commandHistory, setCommandHistory] = useState([]);
   const [historyIndex, setHistoryIndex] = useState(-1);
   const [toasts, setToasts] = useState([]);
@@ -98,7 +107,8 @@ const AgentDetailPage = () => {
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const [inspectorWidth, setInspectorWidth] = useState(() => Number(localStorage.getItem('bytecode_inspector_width')) || 224);
   const [resizingInspector, setResizingInspector] = useState(false);
-  const [isMonitoring] = useState(false);
+  const [isMonitoring, setIsMonitoring] = useState(false);
+  const [localEntries, setLocalEntries] = useState([]);
   const [consoleFilter, setConsoleFilter] = useState('');
   const [confirmState, setConfirmState] = useState({ open: false, title: '', message: '', confirmLabel: 'Confirm', onConfirm: null });
   const [clearedAt, setClearedAt] = useState(() => {
@@ -120,6 +130,16 @@ const AgentDetailPage = () => {
     try {
       const details = await agentsApi.get(id);
       setData(details);
+      if (details?.agent?.id) {
+        setOpenTabs(prev => {
+          const exists = prev.some(t => t.id === details.agent.id);
+          const next = exists
+            ? prev.map(t => t.id === details.agent.id ? { id: details.agent.id, hostname: details.agent.hostname } : t)
+            : [...prev, { id: details.agent.id, hostname: details.agent.hostname }].slice(-8);
+          localStorage.setItem('bytecode_open_tabs', JSON.stringify(next));
+          return next;
+        });
+      }
       
       setPendingTasks(prev => {
         const now = new Date();
@@ -199,25 +219,11 @@ const AgentDetailPage = () => {
     }
   }, [data?.results, pendingTasks.length, autoScroll, activeTab]);
 
-  useEffect(() => {
-    const token = localStorage.getItem('bytecode_token');
-    if (!token) return;
-    const wsUrl = API_BASE.startsWith('http')
-      ? `${API_BASE.replace(/^http/, 'ws').replace(/\/api$/, '')}/ws/operator?token=${encodeURIComponent(token)}`
-      : `${window.location.protocol === 'https:' ? 'wss:' : 'ws:'}//${window.location.host}/ws/operator?token=${encodeURIComponent(token)}`;
-    const ws = new WebSocket(wsUrl);
-    ws.onmessage = (event) => {
-      try {
-        const msg = JSON.parse(event.data);
-        if (msg.type === 'event' && (msg.data?.agent_id === id || msg.data?.agentId === id)) {
-          fetchDetails();
-        }
-      } catch {
-        // ignore
-      }
-    };
-    return () => ws.close();
-  }, [id, fetchDetails]);
+  useOperatorEvents((msg) => {
+    if (msg.data?.agent_id === id || msg.data?.agentId === id) {
+      fetchDetails();
+    }
+  });
 
   useEffect(() => {
     if (!resizingInspector) return;
@@ -329,8 +335,23 @@ const AgentDetailPage = () => {
       case 'mv': if (args.length < 2) return addToast('Usage: mv <src> <dest>', 'error'); taskType = 'mv'; payload = { src: args[0], dest: args[1] }; break;
       case 'cat': if (args.length < 1) return addToast('Usage: cat <path>', 'error'); taskType = 'cat'; payload = { path: args[0] }; break;
       case 'help':
-        addToast('Commands: getprivs, impersonate, revert_self, ps, ls, screenshot, netstat, portscan, persist, unpersist, getenv, powershell, inject, mkdir, rm, cp, mv, cat, self_destruct', 'info');
-        setCommand(''); return;
+        setLocalEntries(prev => [...prev, {
+          id: `local-${Date.now()}`,
+          task_type: 'help',
+          task_payload: JSON.stringify({ command: 'help' }),
+          status: 'success',
+          created_at: new Date().toISOString(),
+          output: [
+            'Built-in Commands:',
+            '  ps | ls [path] | cd <path> | pwd | cat <path> | download <path>',
+            '  mkdir <path> | rm <path> | cp <src> <dest> | mv <src> <dest>',
+            '  netstat | portscan <target> [ports] | screenshot | getenv',
+            '  getprivs | impersonate <pid> | revert_self | persist | unpersist',
+            '  powershell <script> | inject <pid> <b64> | self_destruct',
+          ].join('\n'),
+        }]);
+        setCommand('');
+        return;
     }
 
     setExecuting(true);
@@ -363,6 +384,21 @@ const AgentDetailPage = () => {
         const nextIndex = historyIndex + 1;
         setHistoryIndex(nextIndex);
         setCommand(commandHistory[nextIndex]);
+      }
+    } else if (e.key === 'Tab') {
+      const trimmed = command.trimStart();
+      if (!trimmed.includes(' ') && trimmed.length > 0) {
+        const builtins = [
+          'getprivs', 'impersonate', 'revert_self', 'ps', 'ls', 'cd', 'pwd',
+          'screenshot', 'netstat', 'portscan', 'persist', 'unpersist', 'getenv',
+          'powershell', 'inject', 'mkdir', 'rm', 'cp', 'mv', 'cat', 'download',
+          'self_destruct', 'help',
+        ];
+        const match = builtins.find(cmd => cmd.startsWith(trimmed.toLowerCase()));
+        if (match) {
+          e.preventDefault();
+          setCommand(match + ' ');
+        }
       }
     } else if (e.key === 'ArrowDown') {
       e.preventDefault();
@@ -516,8 +552,63 @@ const AgentDetailPage = () => {
     );
   }
 
+  const sortItems = (list, sortCfg) => {
+    const dir = sortCfg.dir === 'asc' ? 1 : -1;
+    return [...list].sort((a, b) => {
+      const av = a[sortCfg.key];
+      const bv = b[sortCfg.key];
+      if (typeof av === 'number' && typeof bv === 'number') return (av - bv) * dir;
+      return String(av ?? '').localeCompare(String(bv ?? ''), undefined, { numeric: true }) * dir;
+    });
+  };
+
+  const toggleSort = (setter, key) => {
+    setter(prev => ({ key, dir: prev.key === key && prev.dir === 'asc' ? 'desc' : 'asc' }));
+  };
+
+  const sortArrow = (sortCfg, key) => (sortCfg.key === key ? (sortCfg.dir === 'asc' ? ' ▲' : ' ▼') : '');
+
   return (
     <div style={{ flex: 1, display: 'flex', flexDirection: 'column', overflow: 'hidden', minHeight: 0, background: 'var(--color-background)' }}>
+      {/* ── Multi-Agent Open Tabs ── */}
+      {openTabs.length > 0 && (
+        <div style={{ height: 28, flexShrink: 0, display: 'flex', alignItems: 'center', background: '#090c10', borderBottom: '1px solid var(--color-border-muted)', padding: '0 8px', gap: 4, overflowX: 'auto' }}>
+          {openTabs.map(tab => {
+            const isCurrent = tab.id === id;
+            return (
+              <div key={tab.id}
+                onClick={() => !isCurrent && navigate(`/agents/${tab.id}`)}
+                style={{
+                  display: 'inline-flex', alignItems: 'center', gap: 6, height: 22, padding: '0 8px', borderRadius: 3, cursor: 'pointer',
+                  background: isCurrent ? 'var(--color-surface-raised)' : 'transparent',
+                  border: isCurrent ? '1px solid var(--color-border)' : '1px solid transparent',
+                  color: isCurrent ? 'var(--color-text-header)' : 'var(--color-text-muted)',
+                  fontSize: 11, fontWeight: isCurrent ? 600 : 500, whiteSpace: 'nowrap',
+                }}>
+                <Monitor size={11} style={{ color: isCurrent ? 'var(--color-primary)' : 'inherit' }} />
+                <span>{tab.hostname || tab.id.slice(0, 8)}</span>
+                {openTabs.length > 1 && (
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      const next = openTabs.filter(t => t.id !== tab.id);
+                      setOpenTabs(next);
+                      localStorage.setItem('bytecode_open_tabs', JSON.stringify(next));
+                      if (isCurrent && next.length > 0) navigate(`/agents/${next[next.length - 1].id}`);
+                    }}
+                    style={{ background: 'none', border: 'none', color: 'var(--color-text-dim)', cursor: 'pointer', display: 'flex', padding: 0 }}
+                    title="Close tab"
+                  >
+                    <X size={11} />
+                  </button>
+                )}
+              </div>
+            );
+          })}
+        </div>
+      )}
+
       {/* ── Top Header Strip ── */}
       <div className="topbar">
         <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
@@ -566,7 +657,7 @@ const AgentDetailPage = () => {
                   { label: 'OS', value: agent.os, icon: Monitor },
                   { label: 'Arch', value: agent.arch, icon: Cpu },
                   { label: 'PID', value: agent.pid, icon: ActivityIcon },
-                  { label: 'IP', value: agent.ip_address || agent.internal_ip || '0.0.0.0', icon: Wifi },
+                  { label: 'IP', value: agent.external_ip || agent.internal_ip || '0.0.0.0', icon: Wifi },
                 ].map((item, i) => (
                   <div key={i} style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', height: 24, borderBottom: i < 3 ? '1px solid var(--color-border-muted)' : 'none' }}>
                     <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
@@ -729,7 +820,7 @@ const AgentDetailPage = () => {
               <div className="scroll-area" style={{ flex: 1, padding: '12px 16px', display: 'flex', flexDirection: 'column', gap: 12 }}>
                 {(() => {
                   const sortedResults = [...results].sort((a, b) => new Date(a.created_at) - new Date(b.created_at));
-                  let allItems = [...sortedResults, ...pendingTasks].sort((a, b) => new Date(a.created_at) - new Date(b.created_at));
+                  let allItems = [...sortedResults, ...localEntries, ...pendingTasks].sort((a, b) => new Date(a.created_at) - new Date(b.created_at));
                   if (clearedAt) allItems = allItems.filter(item => new Date(item.created_at).getTime() > new Date(clearedAt).getTime());
                   if (consoleFilter.trim()) {
                     const q = consoleFilter.trim().toLowerCase();
@@ -794,6 +885,14 @@ const AgentDetailPage = () => {
             <div style={{ flex: 1, display: 'flex', flexDirection: 'column', overflow: 'hidden', minHeight: 0, padding: 20 }}>
               <div style={{ display: 'flex', gap: 10, marginBottom: 12, alignItems: 'center' }}>
                 <input type="text" placeholder="Search processes..." value={psSearchQuery} onChange={e => setPsSearchQuery(e.target.value)} className="input" style={{ flex: 1 }} />
+                <button
+                  type="button"
+                  onClick={() => setIsMonitoring(v => !v)}
+                  className={isMonitoring ? 'btn btn-primary' : 'btn btn-secondary'}
+                  title="Auto-refresh every 5s"
+                >
+                  <ActivityIcon size={13} /> Live: {isMonitoring ? 'On' : 'Off'}
+                </button>
                 <button onClick={() => handleQuickAction('ps_json', {})} className="btn btn-primary">
                   <RefreshCw size={14} /> Refresh Processes
                 </button>
@@ -801,11 +900,17 @@ const AgentDetailPage = () => {
               <div className="card scroll-area" style={{ flex: 1, minHeight: 0 }}>
                 <table className="dash-table">
                   <thead>
-                    <tr><th>PID</th><th>Process</th><th>PPID</th><th>Threads</th><th>Actions</th></tr>
+                    <tr>
+                      <th onClick={() => toggleSort(setPsSort, 'pid')} style={{ cursor: 'pointer' }}>PID{sortArrow(psSort, 'pid')}</th>
+                      <th onClick={() => toggleSort(setPsSort, 'name')} style={{ cursor: 'pointer' }}>Process{sortArrow(psSort, 'name')}</th>
+                      <th onClick={() => toggleSort(setPsSort, 'ppid')} style={{ cursor: 'pointer' }}>PPID{sortArrow(psSort, 'ppid')}</th>
+                      <th onClick={() => toggleSort(setPsSort, 'threads')} style={{ cursor: 'pointer' }}>Threads{sortArrow(psSort, 'threads')}</th>
+                      <th>Actions</th>
+                    </tr>
                   </thead>
                   <tbody>
                     {psList ? (
-                      psList.filter(p => p.name?.toLowerCase().includes(psSearchQuery.toLowerCase())).map(proc => (
+                      sortItems(psList.filter(p => p.name?.toLowerCase().includes(psSearchQuery.toLowerCase())), psSort).map(proc => (
                         <tr key={proc.pid}>
                           <td style={{ fontFamily: 'var(--font-mono)', color: 'var(--color-primary)', fontWeight: 600 }}>{proc.pid}</td>
                           <td style={{ fontWeight: 600, color: 'var(--color-text-header)' }}>{proc.name}</td>
@@ -830,6 +935,14 @@ const AgentDetailPage = () => {
             <div style={{ flex: 1, display: 'flex', flexDirection: 'column', overflow: 'hidden', minHeight: 0, padding: 20 }}>
               <div style={{ display: 'flex', gap: 10, marginBottom: 12, alignItems: 'center' }}>
                 <input type="text" placeholder="Search IP or status..." value={netSearchQuery} onChange={e => setNetSearchQuery(e.target.value)} className="input" style={{ flex: 1 }} />
+                <button
+                  type="button"
+                  onClick={() => setIsMonitoring(v => !v)}
+                  className={isMonitoring ? 'btn btn-primary' : 'btn btn-secondary'}
+                  title="Auto-refresh every 5s"
+                >
+                  <ActivityIcon size={13} /> Live: {isMonitoring ? 'On' : 'Off'}
+                </button>
                 <button onClick={() => handleQuickAction('netstat_json', {})} className="btn btn-primary">
                   <RefreshCw size={14} /> Refresh Network
                 </button>
@@ -837,11 +950,16 @@ const AgentDetailPage = () => {
               <div className="card scroll-area" style={{ flex: 1, minHeight: 0 }}>
                 <table className="dash-table">
                   <thead>
-                    <tr><th>Proto</th><th>Local Address</th><th>Remote Address</th><th>State</th></tr>
+                    <tr>
+                      <th onClick={() => toggleSort(setNetSort, 'proto')} style={{ cursor: 'pointer' }}>Proto{sortArrow(netSort, 'proto')}</th>
+                      <th onClick={() => toggleSort(setNetSort, 'local')} style={{ cursor: 'pointer' }}>Local Address{sortArrow(netSort, 'local')}</th>
+                      <th onClick={() => toggleSort(setNetSort, 'remote')} style={{ cursor: 'pointer' }}>Remote Address{sortArrow(netSort, 'remote')}</th>
+                      <th onClick={() => toggleSort(setNetSort, 'state')} style={{ cursor: 'pointer' }}>State{sortArrow(netSort, 'state')}</th>
+                    </tr>
                   </thead>
                   <tbody>
                     {netList ? (
-                      netList.filter(c => (c.local || '').includes(netSearchQuery) || (c.remote || '').includes(netSearchQuery) || (c.state || '').toLowerCase().includes(netSearchQuery.toLowerCase())).map((conn, i) => (
+                      sortItems(netList.filter(c => (c.local || '').includes(netSearchQuery) || (c.remote || '').includes(netSearchQuery) || (c.state || '').toLowerCase().includes(netSearchQuery.toLowerCase())), netSort).map((conn, i) => (
                         <tr key={i}>
                           <td><span className="type-badge">{conn.proto || 'TCP'}</span></td>
                           <td style={{ fontFamily: 'var(--font-mono)', color: 'var(--color-text-header)' }}>{conn.local}</td>
@@ -878,31 +996,93 @@ const AgentDetailPage = () => {
                 <div style={{ flex: 1, position: 'relative', display: 'flex', alignItems: 'center' }}>
                   <input type="text" placeholder="Search directory..." value={fileSearchQuery} onChange={e => setFileSearchQuery(e.target.value)} className="input" style={{ width: '100%' }} />
                 </div>
+                <button onClick={() => {
+                  const input = document.createElement('input');
+                  input.type = 'file';
+                  input.onchange = (e) => {
+                    const file = e.target.files?.[0];
+                    if (!file) return;
+                    const reader = new FileReader();
+                    reader.onload = async () => {
+                      const base64Data = String(reader.result || '').split(',')[1] || '';
+                      const currentDir = getLatestLsResult()?.path || '.';
+                      const destPath = joinPath(currentDir, file.name);
+                      await handleQuickAction('upload', { path: destPath, content: base64Data, base64: true });
+                      handleQuickAction('ls', { path: currentDir });
+                    };
+                    reader.readAsDataURL(file);
+                  };
+                  input.click();
+                }} className="btn btn-secondary" style={{ padding: '6px 12px', fontSize: 11 }} title="Upload file to current directory">
+                  <Upload size={13} /> Upload
+                </button>
                 <button onClick={() => handleQuickAction('ls', { path: getLatestLsResult()?.path || '.' })} className="btn btn-primary" style={{ padding: '6px 12px', fontSize: 11 }}>
                   <RefreshCw size={14} /> Refresh Directory
                 </button>
               </div>
 
-              {/* Current path indicator */}
-              {getLatestLsResult()?.path && (
-                <div style={{ fontSize: 11, fontFamily: 'var(--font-mono)', color: 'var(--color-text-dim)', marginBottom: 8, padding: '4px 8px', borderRadius: 4, background: 'var(--color-surface-raised)', border: '1px solid var(--color-border-muted)' }}>
-                  Location: <span style={{ color: 'var(--color-primary)', fontWeight: 600 }}>{getLatestLsResult().path}</span>
-                </div>
-              )}
+              {/* Clickable path breadcrumbs */}
+              {getLatestLsResult()?.path && (() => {
+                const rawPath = getLatestLsResult().path;
+                const sep = rawPath.includes('\\') ? '\\' : '/';
+                const parts = rawPath.split(/[\\/]/).filter(Boolean);
+                const isUnixRoot = rawPath.startsWith('/');
+                return (
+                  <div style={{ display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: 2, fontSize: 11, fontFamily: 'var(--font-mono)', color: 'var(--color-text-dim)', marginBottom: 8, padding: '4px 8px', borderRadius: 4, background: 'var(--color-surface-raised)', border: '1px solid var(--color-border-muted)' }}>
+                    {isUnixRoot && (
+                      <button type="button" onClick={() => handleQuickAction('ls', { path: '/' })}
+                        style={{ background: 'none', border: 'none', color: 'var(--color-primary)', cursor: 'pointer', padding: '0 2px', fontFamily: 'inherit', fontSize: 'inherit' }}>/</button>
+                    )}
+                    {parts.map((part, idx) => {
+                      const targetPath = (isUnixRoot ? '/' : '') + parts.slice(0, idx + 1).join(sep) + (sep === '\\' && idx === 0 && part.endsWith(':') ? '\\' : '');
+                      const isLast = idx === parts.length - 1;
+                      return (
+                        <React.Fragment key={targetPath + idx}>
+                          {idx > 0 && <span style={{ color: 'var(--color-text-dim)' }}>{sep}</span>}
+                          <button
+                            type="button"
+                            onClick={() => !isLast && handleQuickAction('ls', { path: targetPath })}
+                            style={{
+                              background: 'none',
+                              border: 'none',
+                              color: isLast ? 'var(--color-text-header)' : 'var(--color-primary)',
+                              fontWeight: isLast ? 600 : 500,
+                              cursor: isLast ? 'default' : 'pointer',
+                              padding: '0 2px',
+                              fontFamily: 'inherit',
+                              fontSize: 'inherit',
+                            }}
+                          >
+                            {part}
+                          </button>
+                        </React.Fragment>
+                      );
+                    })}
+                  </div>
+                );
+              })()}
 
               <div className="card scroll-area" style={{ flex: 1, minHeight: 0 }}>
                 <table className="dash-table">
                   <thead>
-                    <tr><th>Name</th><th>Size</th><th>Type</th><th style={{ textAlign: 'right', paddingRight: 16 }}>Actions</th></tr>
+                    <tr>
+                      <th onClick={() => toggleSort(setFileSort, 'name')} style={{ cursor: 'pointer' }}>Name{sortArrow(fileSort, 'name')}</th>
+                      <th onClick={() => toggleSort(setFileSort, 'size')} style={{ cursor: 'pointer' }}>Size{sortArrow(fileSort, 'size')}</th>
+                      <th onClick={() => toggleSort(setFileSort, 'is_dir')} style={{ cursor: 'pointer' }}>Type{sortArrow(fileSort, 'is_dir')}</th>
+                      <th style={{ textAlign: 'right', paddingRight: 16 }}>Actions</th>
+                    </tr>
                   </thead>
                   <tbody>
                     {getLatestLsResult()?.files ? (
-                      getLatestLsResult().files.filter(f => f.name?.toLowerCase().includes(fileSearchQuery.toLowerCase())).map((file, i) => {
+                      sortItems(getLatestLsResult().files.filter(f => f.name?.toLowerCase().includes(fileSearchQuery.toLowerCase())), fileSort).map((file, i) => {
                         const fullFilePath = joinPath(getLatestLsResult().path, file.name);
                         return (
                           <tr key={i} onClick={() => file.is_dir && handleQuickAction('ls', { path: fullFilePath })} style={{ cursor: file.is_dir ? 'pointer' : 'default' }}>
-                            <td style={{ fontWeight: 600, color: file.is_dir ? 'var(--color-primary)' : 'var(--color-text)' }}>
-                              {file.is_dir ? '📁 ' : '📄 '}{file.name}
+                            <td style={{ fontWeight: 500, color: file.is_dir ? 'var(--color-primary)' : 'var(--color-text)' }}>
+                              <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+                                {file.is_dir ? <Folder size={13} style={{ color: 'var(--color-primary)' }} /> : <FileText size={13} style={{ color: 'var(--color-text-muted)' }} />}
+                                {file.name}
+                              </span>
                             </td>
                             <td style={{ fontFamily: 'var(--font-mono)', color: 'var(--color-text-muted)' }}>{file.size || '—'}</td>
                             <td><span className="os-badge">{file.is_dir ? 'DIR' : 'FILE'}</span></td>
@@ -914,7 +1094,7 @@ const AgentDetailPage = () => {
                                   </button>
                                 ) : (
                                   <>
-                                    <button onClick={(e) => { e.stopPropagation(); handleQuickAction('cat', { path: fullFilePath }); }} className="btn btn-secondary" style={{ padding: '3px 8px', fontSize: 10 }} title="View text content">
+                                    <button onClick={(e) => { e.stopPropagation(); handleQuickAction('cat', { path: fullFilePath }); setActiveTab('console'); }} className="btn btn-secondary" style={{ padding: '3px 8px', fontSize: 10 }} title="View text content">
                                       View
                                     </button>
                                     <button onClick={(e) => { e.stopPropagation(); handleQuickAction('download', { path: fullFilePath }); }} className="btn btn-primary" style={{ padding: '3px 8px', fontSize: 10, display: 'flex', alignItems: 'center', gap: 4 }} title="Exfiltrate & Download file">
@@ -922,11 +1102,18 @@ const AgentDetailPage = () => {
                                     </button>
                                   </>
                                 )}
-                                <button onClick={(e) => { 
-                                  e.stopPropagation(); 
-                                  if (confirm(`Are you sure you want to delete '${file.name}' from the target device?`)) {
-                                    handleQuickAction('rm', { path: fullFilePath }); 
-                                  }
+                                <button onClick={(e) => {
+                                  e.stopPropagation();
+                                  setConfirmState({
+                                    open: true,
+                                    title: 'Delete Remote File',
+                                    message: `Delete '${file.name}' from the target host?`,
+                                    confirmLabel: 'Delete',
+                                    onConfirm: () => {
+                                      setConfirmState((s) => ({ ...s, open: false }));
+                                      handleQuickAction('rm', { path: fullFilePath });
+                                    },
+                                  });
                                 }} className="btn btn-danger" style={{ padding: '3px 8px', fontSize: 10, display: 'flex', alignItems: 'center', gap: 4 }} title="Delete item from target">
                                   <Trash2 size={11} /> Delete
                                 </button>

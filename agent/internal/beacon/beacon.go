@@ -72,15 +72,24 @@ func Loop(client *comms.Client, wsClient *comms.WSClient, cfg *config.Config) er
 			
 			log.Printf("[BEACON] Sending heartbeat to %s...\n", cfg.GetServerURL())
 			resp, err := client.Beacon()
+			if err != nil && !errors.Is(err, comms.ErrTerminated) && len(cfg.ServerURLs) > 1 {
+				for attempt := 1; attempt < len(cfg.ServerURLs); attempt++ {
+					cfg.RotateServer()
+					log.Printf("[BEACON] Failover attempt %d -> %s...\n", attempt, cfg.GetServerURL())
+					resp, err = client.Beacon()
+					if err == nil || errors.Is(err, comms.ErrTerminated) {
+						break
+					}
+				}
+			}
 			if err != nil {
 				if errors.Is(err, comms.ErrTerminated) {
 					log.Println("[BEACON] Agent terminated by server. Exiting...")
 					wsClient.PtyManager.CloseAll()
 					os.Exit(0)
 				}
-				log.Printf("[BEACON] Heartbeat failed: %v. Rotating server...\n", err)
-				cfg.RotateServer()
-				
+				log.Printf("[BEACON] Heartbeat failed across pool: %v\n", err)
+
 				// Wait before retry on failure
 				time.Sleep(30 * time.Second)
 				continue

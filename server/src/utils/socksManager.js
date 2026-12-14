@@ -1,97 +1,179 @@
 const net = require('net');
+const crypto = require('crypto');
 
 /**
- * SOCKS Manager handles reverse SOCKS5 tunneling.
- * Operator (Browser/Proxychains) -> Port 1080 (SOCKS5 Server)
- * Agent (Reverse Tunnel) -> Port 1081 (Tunnel Hub)
+ * SOCKS5 Manager multiplexes operator SOCKS5 connections over /ws/agent.
+ * Operator tool (e.g. Proxychains / browser) -> 127.0.0.1:1080 -> WS -> Target Agent
  */
-
 class SocksManager {
   constructor() {
-    this.agentSockets = new Map(); // agentId -> socket
+    this.wsManager = null;
     this.operatorServer = null;
-    this.agentHubServer = null;
+    this.activeAgentId = null;
+    this.streams = new Map(); // streamId -> { socket, state, targetAgentId }
+    this.port = Number(process.env.SOCKS_PORT || 1080);
+    this.listening = false;
   }
 
-  initialize() {
-    // 1. Agent Hub - Listens for reverse connections from agents
-    this.agentHubServer = net.createServer((socket) => {
-      console.log('[SOCKS] Agent connected to reverse tunnel hub');
-      
-      socket.once('data', (data) => {
-        const line = data.toString().trim();
-        if (line.startsWith('AGENT_ID:')) {
-          const agentId = line.split(':')[1];
-          this.agentSockets.set(agentId, socket);
-          console.log(`[SOCKS] Registered reverse tunnel for agent: ${agentId}`);
-          
-          socket.on('close', () => {
-            this.agentSockets.delete(agentId);
-            console.log(`[SOCKS] Agent ${agentId} tunnel closed`);
-          });
-          
-          socket.on('error', (err) => {
-            console.error(`[SOCKS] Tunnel error for ${agentId}:`, err.message);
+  initialize(wsManager) {
+    this.wsManager = wsManager;
+    if (process.env.SOCKS_PORT === '0') {
+      return;
+    }
+
+    this.operatorServer = net.createServer((socket) => {
+      this.handleOperatorConnection(socket);
+    });
+
+    this.operatorServer.on('error', (err) => {
+      this.listening = false;
+      console.warn(`[SOCKS] Listener unavailable on 127.0.0.1:${this.port}: ${err.message}`);
+    });
+
+    this.operatorServer.listen(this.port, '127.0.0.1', () => {
+      this.listening = true;
+      console.log(`[SOCKS] Multiplexed SOCKS5 proxy listening on 127.0.0.1:${this.port}`);
+    });
+  }
+
+  setTargetAgent(agentId) {
+    this.activeAgentId = agentId || null;
+    return this.getStatus();
+  }
+
+  getStatus() {
+    return {
+      listening: this.listening,
+      port: this.port,
+      activeAgentId: this.activeAgentId,
+      activeStreams: this.streams.size,
+      agentOnline: !!(this.activeAgentId && this.wsManager?.isOnline(this.activeAgentId)),
+    };
+  }
+
+  handleOperatorConnection(socket) {
+    let stage = 'greeting';
+    let streamId = null;
+    let buffer = Buffer.alloc(0);
+
+    const cleanup = () => {
+      if (streamId && this.streams.has(streamId)) {
+        const entry = this.streams.get(streamId);
+        this.streams.delete(streamId);
+        if (entry?.targetAgentId && this.wsManager) {
+          this.wsManager.sendToAgent(entry.targetAgentId, { type: 'socks_close', stream_id: streamId });
+        }
+      }
+    };
+
+    socket.on('close', cleanup);
+    socket.on('error', cleanup);
+
+    socket.on('data', (chunk) => {
+      if (stage === 'streaming' && streamId) {
+        const entry = this.streams.get(streamId);
+        if (entry && this.wsManager) {
+          this.wsManager.sendToAgent(entry.targetAgentId, {
+            type: 'socks_data',
+            stream_id: streamId,
+            data: chunk.toString('base64'),
           });
         }
-      });
-    });
+        return;
+      }
 
-    this.agentHubServer.listen(10801, () => {
-      console.log('[SOCKS] Reverse Tunnel Hub listening on port 10801');
-    });
+      buffer = Buffer.concat([buffer, chunk]);
 
-
-    // 2. Operator Server - SOCKS5 server for the operator's tools
-    this.operatorServer = net.createServer((socket) => {
-      console.log('[SOCKS] Operator tool connected to SOCKS5 interface');
-      
-      // Simple SOCKS5 Handshake
-      socket.once('data', (data) => {
-        if (data[0] !== 0x05) {
-          console.log('[SOCKS] Invalid SOCKS version');
+      if (stage === 'greeting') {
+        if (buffer.length < 2) return;
+        const ver = buffer[0];
+        const nMethods = buffer[1];
+        if (ver !== 0x05) {
           socket.destroy();
           return;
         }
+        if (buffer.length < 2 + nMethods) return;
+        buffer = buffer.slice(2 + nMethods);
+        stage = 'request';
+        socket.write(Buffer.from([0x05, 0x00])); // No auth
+      }
 
-        // Auth response (No auth)
-        socket.write(Buffer.from([0x05, 0x00]));
+      if (stage === 'request') {
+        if (buffer.length < 4) return;
+        const ver = buffer[0];
+        const cmd = buffer[1];
+        const atyp = buffer[3];
+        if (ver !== 0x05 || cmd !== 0x01) {
+          socket.end(Buffer.from([0x05, 0x07, 0x00, 0x01, 0, 0, 0, 0, 0, 0]));
+          return;
+        }
 
-        // Request handling
-        socket.once('data', (request) => {
-          const cmd = request[1];
-          if (cmd !== 0x01) { // CONNECT
-            socket.destroy();
-            return;
+        let host = '';
+        let portOffset = 0;
+
+        if (atyp === 0x01) {
+          if (buffer.length < 10) return;
+          host = `${buffer[4]}.${buffer[5]}.${buffer[6]}.${buffer[7]}`;
+          portOffset = 8;
+        } else if (atyp === 0x03) {
+          if (buffer.length < 5) return;
+          const domainLen = buffer[4];
+          if (buffer.length < 5 + domainLen + 2) return;
+          host = buffer.slice(5, 5 + domainLen).toString('utf8');
+          portOffset = 5 + domainLen;
+        } else if (atyp === 0x04) {
+          if (buffer.length < 22) return;
+          const parts = [];
+          for (let i = 0; i < 16; i += 2) {
+            parts.push(buffer.readUInt16BE(4 + i).toString(16));
           }
+          host = `[${parts.join(':')}]`;
+          portOffset = 20;
+        } else {
+          socket.end(Buffer.from([0x05, 0x08, 0x00, 0x01, 0, 0, 0, 0, 0, 0]));
+          return;
+        }
 
-          // We need an agent to tunnel through
-          // In this tactical version, we'll use the most recently connected agent
-          const agentId = Array.from(this.agentSockets.keys()).pop();
-          if (!agentId) {
-            console.log('[SOCKS] No active agents for tunneling');
-            socket.write(Buffer.from([0x05, 0x03, 0x00, 0x01, 0, 0, 0, 0, 0, 0])); // Host unreachable
-            socket.destroy();
-            return;
-          }
+        const port = buffer.readUInt16BE(portOffset);
+        const addr = `${host}:${port}`;
 
-          const agentSocket = this.agentSockets.get(agentId);
-          console.log(`[SOCKS] Tunneling operator request through agent: ${agentId}`);
+        if (!this.activeAgentId || !this.wsManager?.isOnline(this.activeAgentId)) {
+          socket.end(Buffer.from([0x05, 0x01, 0x00, 0x01, 0, 0, 0, 0, 0, 0]));
+          return;
+        }
 
-          // Send the raw SOCKS5 request to the agent
-          agentSocket.write(request);
+        streamId = crypto.randomUUID();
+        const targetAgentId = this.activeAgentId;
+        this.streams.set(streamId, { socket, targetAgentId, stage: 'connecting' });
+        stage = 'connecting';
 
-          // Relay data
-          socket.pipe(agentSocket);
-          agentSocket.pipe(socket);
+        this.wsManager.sendToAgent(targetAgentId, {
+          type: 'socks_open',
+          stream_id: streamId,
+          addr,
         });
-      });
+      }
     });
+  }
 
-    this.operatorServer.listen(10800, () => {
-      console.log('[SOCKS] Operator SOCKS5 Interface listening on port 10800');
-    });
+  handleAgentMessage(msg) {
+    const entry = this.streams.get(msg.stream_id);
+    if (!entry) return;
 
+    if (msg.type === 'socks_opened') {
+      if (msg.ok) {
+        entry.stage = 'streaming';
+        entry.socket.write(Buffer.from([0x05, 0x00, 0x00, 0x01, 0, 0, 0, 0, 0, 0]));
+      } else {
+        entry.socket.end(Buffer.from([0x05, 0x05, 0x00, 0x01, 0, 0, 0, 0, 0, 0]));
+        this.streams.delete(msg.stream_id);
+      }
+    } else if (msg.type === 'socks_data' && msg.data) {
+      entry.socket.write(Buffer.from(msg.data, 'base64'));
+    } else if (msg.type === 'socks_close') {
+      this.streams.delete(msg.stream_id);
+      entry.socket.end();
+    }
   }
 }
 

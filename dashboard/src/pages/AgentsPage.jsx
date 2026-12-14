@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { Search, Trash2, ChevronRight, Monitor, Cpu, Loader2, RefreshCw, MapPin } from 'lucide-react';
 import { Link } from 'react-router-dom';
 import { agentsApi } from '../utils/api';
+import { useOperatorEvents } from '../utils/useOperatorEvents';
 import { formatDistanceToNow } from 'date-fns';
 import ConfirmDialog from '../components/ConfirmDialog';
 
@@ -38,6 +39,10 @@ const AgentsPage = () => {
     return () => { active = false; clearInterval(interval); };
   }, []);
 
+  useOperatorEvents(() => {
+    fetchAgents();
+  });
+
   const handlePurge = (e, id, hostname) => {
     e.preventDefault();
     setPurgeTarget({ id, hostname });
@@ -63,7 +68,8 @@ const AgentsPage = () => {
 
   const filtered = agents.filter(a =>
     a.hostname.toLowerCase().includes(searchQuery.toLowerCase()) ||
-    a.ip_address?.includes(searchQuery) ||
+    a.external_ip?.includes(searchQuery) ||
+    a.internal_ip?.includes(searchQuery) ||
     a.id.includes(searchQuery)
   );
 
@@ -164,7 +170,7 @@ const AgentsPage = () => {
                       </div>
                     </td>
                     <td style={{ padding: '12px 16px' }}>
-                      <div style={{ fontSize: 12, fontFamily: 'var(--font-mono)', color: 'var(--color-text-muted)' }}>{agent.ip_address || '—'}</div>
+                      <div style={{ fontSize: 12, fontFamily: 'var(--font-mono)', color: 'var(--color-text-muted)' }}>{agent.external_ip || agent.internal_ip || '—'}</div>
                       <div style={{ fontSize: 10, color: 'var(--color-text-dim)', marginTop: 2 }}>int: {agent.internal_ip || '—'}</div>
                     </td>
                     <td style={{ padding: '12px 16px' }}>

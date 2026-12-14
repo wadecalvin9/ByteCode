@@ -6,6 +6,7 @@ import {
 } from 'lucide-react';
 import { Link, useNavigate } from 'react-router-dom';
 import { agentsApi, tasksApi } from '../utils/api';
+import { useOperatorEvents } from '../utils/useOperatorEvents';
 import { formatDistanceToNow } from 'date-fns';
 import ConfirmDialog from '../components/ConfirmDialog';
 
@@ -208,23 +209,28 @@ const DashboardPage = () => {
   const [searchQuery, setSearchQuery] = useState('');
   const [purgeTarget, setPurgeTarget] = useState(null);
 
-  useEffect(() => {
-    let mounted = true;
-    const fetchData = async () => {
-      try {
-        const [agentData, resultData] = await Promise.all([agentsApi.list(), tasksApi.resultsAll()]);
-        if (mounted) {
-          setAgents(agentData.agents || []);
-          setStats(agentData.stats || { total: 0, active: 0, inactive: 0 });
-          setResults(resultData.results || []);
-        }
-      } catch (err) { console.error(err); }
-      finally { if (mounted) setLoading(false); }
-    };
-    fetchData();
-    const interval = setInterval(fetchData, 5000);
-    return () => { mounted = false; clearInterval(interval); };
+  const fetchData = React.useCallback(async () => {
+    try {
+      const [agentData, resultData] = await Promise.all([agentsApi.list(), tasksApi.resultsAll()]);
+      setAgents(agentData.agents || []);
+      setStats(agentData.stats || { total: 0, active: 0, inactive: 0 });
+      setResults(resultData.results || []);
+    } catch (err) { console.error(err); }
+    finally { setLoading(false); }
   }, []);
+
+  useEffect(() => {
+    const initTimer = setTimeout(fetchData, 0);
+    const interval = setInterval(fetchData, 10000);
+    return () => {
+      clearTimeout(initTimer);
+      clearInterval(interval);
+    };
+  }, [fetchData]);
+
+  useOperatorEvents(() => {
+    fetchData();
+  });
 
   const handlePurge = (id, hostname) => {
     setPurgeTarget({ id, hostname });
@@ -242,7 +248,8 @@ const DashboardPage = () => {
 
   const filtered = agents.filter(a =>
     a.hostname.toLowerCase().includes(searchQuery.toLowerCase()) ||
-    a.ip_address?.includes(searchQuery) ||
+    a.external_ip?.includes(searchQuery) ||
+    a.internal_ip?.includes(searchQuery) ||
     a.id.includes(searchQuery)
   );
 
@@ -322,7 +329,7 @@ const DashboardPage = () => {
                         </div>
                       </td>
                       <td><span className="os-badge">{agent.os}</span></td>
-                      <td className="ip-cell">{agent.ip_address || '—'}</td>
+                      <td className="ip-cell">{agent.external_ip || agent.internal_ip || '—'}</td>
                       <td>
                         <span className={`status-pill ${agent.connection_status === 'online' ? 'online' : 'offline'}`}>
                           {agent.connection_status}

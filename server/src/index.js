@@ -76,11 +76,13 @@ app.use((err, req, res, next) => {
 
 const http = require('http');
 const wsManager = require('./utils/wsManager');
+const socksManager = require('./utils/socksManager');
 
 // ── Start ──────────────────────────────────────────────
 const server = http.createServer(app);
 
 wsManager.initialize(server);
+socksManager.initialize(wsManager);
 
 server.listen(PORT, () => {
   console.log('\x1b[36m');

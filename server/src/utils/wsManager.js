@@ -3,13 +3,16 @@ const url = require('url');
 const crypto = require('crypto');
 const { verifyJwtToken } = require('../middleware/auth');
 const { db } = require('../config/db');
+const { encrypt, decrypt } = require('./crypto');
+const socksManager = require('./socksManager');
 
 class WebSocketManager {
   constructor() {
     this.agentWss = null;
     this.operatorWss = null;
-    this.clients = new Map();          // AgentID -> WebSocket
+    this.clients = new Map();          // AgentID -> { ws, encrypted }
     this.operatorSessions = new Map(); // SessionID -> { ws, agentId }
+    this.heartbeatInterval = null;
   }
 
   initialize(server) {
@@ -32,10 +35,39 @@ class WebSocketManager {
       }
     });
 
+    // Periodic ping/pong heartbeat to detect dead NAT/tunnel connections
+    this.heartbeatInterval = setInterval(() => {
+      for (const [agentId, entry] of this.clients.entries()) {
+        if (!entry.ws.isAlive) {
+          console.log(`[WS] Terminating unresponsive agent socket: ${agentId}`);
+          entry.ws.terminate();
+          this.clients.delete(agentId);
+          this.broadcastAgentStatus(agentId, false);
+          this.broadcastEvent('agent_ws', { agentId, online: false });
+          continue;
+        }
+        entry.ws.isAlive = false;
+        entry.ws.ping();
+      }
+      for (const [sessionId, session] of this.operatorSessions.entries()) {
+        if (!session.ws.isAlive) {
+          session.ws.terminate();
+          this.operatorSessions.delete(sessionId);
+          continue;
+        }
+        session.ws.isAlive = false;
+        session.ws.ping();
+      }
+    }, 25000);
+    if (this.heartbeatInterval.unref) {
+      this.heartbeatInterval.unref();
+    }
+
     this.agentWss.on('connection', (ws, request) => {
       const query = url.parse(request.url, true).query;
       const agentId = query.id;
       const apiKey = query.key;
+      const encrypted = query.enc === '1';
 
       if (!agentId || !apiKey) {
         console.log('[WS] Rejected: Missing ID or API Key');
@@ -50,19 +82,26 @@ class WebSocketManager {
         return;
       }
 
-      console.log(`[WS] Agent connected: ${agentId}`);
-      this.clients.set(agentId, ws);
+      ws.isAlive = true;
+      ws.on('pong', () => { ws.isAlive = true; });
+
+      console.log(`[WS] Agent connected: ${agentId} (enc=${encrypted})`);
+      this.clients.set(agentId, { ws, encrypted });
       this.broadcastAgentStatus(agentId, true);
       this.broadcastEvent('agent_ws', { agentId, online: true });
 
-      ws.on('message', (raw) => {
+      ws.on('message', (raw, isBinary) => {
+        ws.isAlive = true;
         try {
-          const msg = JSON.parse(raw.toString());
+          const text = isBinary ? decrypt(Buffer.from(raw)) : raw.toString();
+          const msg = JSON.parse(text);
           if ((msg.type === 'pty_output' || msg.type === 'pty_exit') && msg.session_id) {
             const session = this.operatorSessions.get(msg.session_id);
             if (session && session.ws.readyState === 1) {
               session.ws.send(JSON.stringify(msg));
             }
+          } else if (['socks_opened', 'socks_data', 'socks_close'].includes(msg.type) && msg.stream_id) {
+            socksManager.handleAgentMessage(msg);
           }
         } catch (err) {
           console.error(`[WS] Invalid message from agent ${agentId}:`, err.message);
@@ -71,7 +110,8 @@ class WebSocketManager {
 
       ws.on('close', () => {
         console.log(`[WS] Agent disconnected: ${agentId}`);
-        if (this.clients.get(agentId) === ws) {
+        const current = this.clients.get(agentId);
+        if (current && current.ws === ws) {
           this.clients.delete(agentId);
           this.broadcastAgentStatus(agentId, false);
           this.broadcastEvent('agent_ws', { agentId, online: false });
@@ -80,14 +120,15 @@ class WebSocketManager {
 
       ws.on('error', (err) => {
         console.error(`[WS] Error for agent ${agentId}:`, err.message);
-        if (this.clients.get(agentId) === ws) {
+        const current = this.clients.get(agentId);
+        if (current && current.ws === ws) {
           this.clients.delete(agentId);
           this.broadcastAgentStatus(agentId, false);
           this.broadcastEvent('agent_ws', { agentId, online: false });
         }
       });
 
-      ws.send(JSON.stringify({ type: 'ping', timestamp: Date.now() }));
+      this.sendToAgent(agentId, { type: 'ping', timestamp: Date.now() });
     });
 
     this.operatorWss.on('connection', (ws, request) => {
@@ -107,6 +148,9 @@ class WebSocketManager {
         return;
       }
 
+      ws.isAlive = true;
+      ws.on('pong', () => { ws.isAlive = true; });
+
       const sessionId = crypto.randomUUID();
       this.operatorSessions.set(sessionId, { ws, agentId });
       if (agentId) {
@@ -119,18 +163,16 @@ class WebSocketManager {
       }
 
       ws.on('message', (raw) => {
+        ws.isAlive = true;
         if (!agentId) return;
         try {
           const msg = JSON.parse(raw.toString());
           if (!['pty_start', 'pty_input', 'pty_resize', 'pty_close'].includes(msg.type)) {
             return;
           }
-          const agentWs = this.clients.get(agentId);
-          if (!agentWs || agentWs.readyState !== 1) {
+          if (!this.sendToAgent(agentId, { ...msg, session_id: sessionId })) {
             ws.send(JSON.stringify({ type: 'pty_error', error: 'Agent WebSocket is offline' }));
-            return;
           }
-          agentWs.send(JSON.stringify({ ...msg, session_id: sessionId }));
         } catch (err) {
           console.error('[WS] Operator message error:', err.message);
         }
@@ -139,10 +181,7 @@ class WebSocketManager {
       ws.on('close', () => {
         this.operatorSessions.delete(sessionId);
         if (agentId) {
-          const agentWs = this.clients.get(agentId);
-          if (agentWs && agentWs.readyState === 1) {
-            agentWs.send(JSON.stringify({ type: 'pty_close', session_id: sessionId }));
-          }
+          this.sendToAgent(agentId, { type: 'pty_close', session_id: sessionId });
         }
       });
 
@@ -150,6 +189,18 @@ class WebSocketManager {
         this.operatorSessions.delete(sessionId);
       });
     });
+  }
+
+  sendToAgent(agentId, obj) {
+    const entry = this.clients.get(agentId);
+    if (!entry || entry.ws.readyState !== 1) return false;
+    const json = JSON.stringify(obj);
+    if (entry.encrypted) {
+      entry.ws.send(encrypt(json), { binary: true });
+    } else {
+      entry.ws.send(json);
+    }
+    return true;
   }
 
   broadcastAgentStatus(agentId, agentOnline) {
@@ -171,22 +222,17 @@ class WebSocketManager {
   }
 
   sendTask(agentId, task) {
-    const ws = this.clients.get(agentId);
-    if (ws && ws.readyState === 1) {
-      ws.send(JSON.stringify({ type: 'task', payload: task }));
-      return true;
-    }
-    return false;
+    return this.sendToAgent(agentId, { type: 'task', payload: task });
   }
 
   disconnectAgent(agentId) {
-    const ws = this.clients.get(agentId);
-    if (ws) {
+    const entry = this.clients.get(agentId);
+    if (entry) {
       try {
-        if (ws.readyState === 1) {
-          ws.send(JSON.stringify({ type: 'terminate' }));
+        if (entry.ws.readyState === 1) {
+          this.sendToAgent(agentId, { type: 'terminate' });
         }
-        ws.close(1000, 'Agent terminated');
+        entry.ws.close(1000, 'Agent terminated');
       } catch {
         // ignore close error
       }
@@ -197,8 +243,8 @@ class WebSocketManager {
   }
 
   isOnline(agentId) {
-    const ws = this.clients.get(agentId);
-    return !!(ws && ws.readyState === 1);
+    const entry = this.clients.get(agentId);
+    return !!(entry && entry.ws.readyState === 1);
   }
 }
 

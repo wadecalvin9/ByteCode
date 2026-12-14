@@ -238,7 +238,7 @@
 
   /* ── Sidebar ──────────────────────────────── */
   .icon-sidebar {
-    width: 178px;
+    width: 216px;
     flex-shrink: 0;
     display: flex;
     flex-direction: column;
@@ -250,7 +250,7 @@
   }
 
   .icon-sidebar.collapsed {
-    width: 46px;
+    width: 52px;
   }
 
   .icon-sidebar.collapsed .sidebar-header {
@@ -261,12 +261,13 @@
   .icon-sidebar.collapsed .sidebar-header-label,
   .icon-sidebar.collapsed .sidebar-section-label,
   .icon-sidebar.collapsed .sidebar-icon-label,
-  .icon-sidebar.collapsed .sidebar-badge {
+  .icon-sidebar.collapsed .sidebar-badge,
+  .icon-sidebar.collapsed .sidebar-shortcuts-box {
     display: none;
   }
 
   .icon-sidebar.collapsed .sidebar-section {
-    padding: 6px;
+    padding: 8px 6px;
   }
 
   .icon-sidebar.collapsed .sidebar-icon-btn {
@@ -275,7 +276,7 @@
   }
 
   .icon-sidebar.collapsed .sidebar-bottom {
-    padding: 6px;
+    padding: 8px 6px;
   }
 
   .sidebar-badge {
@@ -332,11 +333,11 @@
   }
 
   .sidebar-header {
-    height: 34px;
+    height: 38px;
     display: flex;
     align-items: center;
     justify-content: space-between;
-    padding: 0 8px 0 12px;
+    padding: 0 10px 0 14px;
     border-bottom: 1px solid var(--color-border-muted);
     flex-shrink: 0;
   }
@@ -379,7 +380,7 @@
   }
 
   .sidebar-section {
-    padding: 8px 6px;
+    padding: 12px 10px;
     flex: 1;
     overflow-y: auto;
     display: flex;
@@ -387,30 +388,30 @@
   }
 
   .sidebar-section-label {
-    font-size: 9px;
-    font-weight: 700;
+    font-size: 9.5px;
+    font-weight: 600;
     color: var(--color-text-dim);
     text-transform: uppercase;
-    letter-spacing: 0.1em;
-    padding: 0 8px;
-    margin-bottom: 4px;
-    margin-top: 12px;
+    letter-spacing: 0.08em;
+    padding: 0 10px;
+    margin-bottom: 6px;
+    margin-top: 16px;
   }
 
-  .sidebar-section-label:first-child { margin-top: 4px; }
+  .sidebar-section-label:first-child { margin-top: 2px; }
 
-  .sidebar-nav { display: flex; flex-direction: column; gap: 2px; }
+  .sidebar-nav { display: flex; flex-direction: column; gap: 3px; }
 
   .sidebar-icon-btn {
-    height: 28px;
+    height: 32px;
     display: flex;
     align-items: center;
-    gap: 8px;
-    padding: 0 8px;
+    gap: 10px;
+    padding: 0 10px;
     border-radius: var(--radius-sm);
     color: var(--color-text-muted);
     text-decoration: none;
-    font-size: 12px;
+    font-size: 12.5px;
     font-weight: 500;
     transition: background 0.12s, color 0.12s, border-color 0.12s;
     cursor: pointer;
@@ -470,11 +471,11 @@
 
   .sidebar-bottom {
     border-top: 1px solid var(--color-border-muted);
-    padding: 6px;
+    padding: 10px;
     flex-shrink: 0;
     display: flex;
     flex-direction: column;
-    gap: 2px;
+    gap: 3px;
   }
 
   .sidebar-operator {
@@ -579,10 +580,10 @@
   .dashboard {
     flex: 1;
     min-height: 0;
-    padding: 24px;
+    padding: 16px 20px;
     display: flex;
     flex-direction: column;
-    gap: 20px;
+    gap: 14px;
     overflow-y: auto;
     overflow-x: hidden;
   }

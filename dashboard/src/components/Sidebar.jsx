@@ -19,7 +19,8 @@ import {
 } from 'lucide-react';
 import { Link, useNavigate, useLocation } from 'react-router-dom';
 import CommandPalette from './CommandPalette';
-import { agentsApi, tasksApi, API_BASE } from '../utils/api';
+import { agentsApi, tasksApi } from '../utils/api';
+import { useOperatorEvents } from '../utils/useOperatorEvents';
 
 const NavItem = ({ icon, label, path, isActive, disabled, badge }) => {
   const Icon = icon;
@@ -74,50 +75,34 @@ const Sidebar = ({ children }) => {
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [toggleCollapsed]);
 
-  React.useEffect(() => {
-    let active = true;
-    const pollStatus = async () => {
-      try {
-        const [aData, tData] = await Promise.all([agentsApi.list(), tasksApi.listAll()]);
-        if (!active) return;
-        const stats = aData.stats || {};
-        const tStats = tData.stats || {};
-        setStatusInfo({
-          online: true,
-          activeAgents: stats.active ?? 0,
-          totalAgents: stats.total ?? 0,
-          pendingTasks: tStats.pending ?? 0,
-        });
-      } catch {
-        if (active) setStatusInfo((prev) => ({ ...prev, online: false }));
-      }
-    };
-    pollStatus();
-    const id = setInterval(pollStatus, 15000);
-
-    const token = localStorage.getItem('bytecode_token');
-    let ws = null;
-    if (token) {
-      const wsUrl = API_BASE.startsWith('http')
-        ? `${API_BASE.replace(/^http/, 'ws').replace(/\/api$/, '')}/ws/operator?token=${encodeURIComponent(token)}`
-        : `${window.location.protocol === 'https:' ? 'wss:' : 'ws:'}//${window.location.host}/ws/operator?token=${encodeURIComponent(token)}`;
-      ws = new WebSocket(wsUrl);
-      ws.onmessage = (event) => {
-        try {
-          const msg = JSON.parse(event.data);
-          if (msg.type === 'event') pollStatus();
-        } catch {
-          // ignore
-        }
-      };
+  const refreshStatus = React.useCallback(async () => {
+    try {
+      const [aData, tData] = await Promise.all([agentsApi.list(), tasksApi.listAll()]);
+      const stats = aData.stats || {};
+      const tStats = tData.stats || {};
+      setStatusInfo({
+        online: true,
+        activeAgents: stats.active ?? 0,
+        totalAgents: stats.total ?? 0,
+        pendingTasks: tStats.pending ?? 0,
+      });
+    } catch {
+      setStatusInfo((prev) => ({ ...prev, online: false }));
     }
-
-    return () => {
-      active = false;
-      clearInterval(id);
-      if (ws) ws.close();
-    };
   }, []);
+
+  React.useEffect(() => {
+    const initTimer = setTimeout(refreshStatus, 0);
+    const id = setInterval(refreshStatus, 15000);
+    return () => {
+      clearTimeout(initTimer);
+      clearInterval(id);
+    };
+  }, [refreshStatus]);
+
+  useOperatorEvents(() => {
+    refreshStatus();
+  });
 
   const routeTitles = {
     '/': 'Overview',
@@ -138,13 +123,16 @@ const Sidebar = ({ children }) => {
     navigate('/login');
   };
 
-  const topNav = [
-    { icon: LayoutDashboard, label: 'Overview',        path: '/'        },
-    { icon: Users,           label: 'Endpoints',       path: '/agents',  badge: statusInfo.activeAgents },
-    { icon: Cpu,             label: 'Payload Builder', path: '/payloads'},
-    { icon: Terminal,        label: 'Task Manager',    path: '/tasks',   badge: statusInfo.pendingTasks },
-    { icon: Globe,           label: 'Network Map',     path: '/network' },
-    { icon: Database,        label: 'Data Explorer',   path: '/data'    },
+  const opsNav = [
+    { icon: LayoutDashboard, label: 'Overview',      path: '/'       },
+    { icon: Users,           label: 'Endpoints',     path: '/agents', badge: statusInfo.activeAgents },
+    { icon: Terminal,        label: 'Task Manager',  path: '/tasks',  badge: statusInfo.pendingTasks },
+    { icon: Database,        label: 'Data Explorer', path: '/data'   },
+  ];
+
+  const infraNav = [
+    { icon: Cpu,   label: 'Payload Builder', path: '/payloads' },
+    { icon: Globe, label: 'Network Map',     path: '/network'  },
   ];
 
   return (
@@ -222,8 +210,9 @@ const Sidebar = ({ children }) => {
 
           {/* Navigation */}
           <div className="sidebar-section">
+            <div className="sidebar-section-label">Operations</div>
             <nav className="sidebar-nav">
-              {topNav.map((item) => (
+              {opsNav.map((item) => (
                 <NavItem
                   key={item.path}
                   {...item}
@@ -235,6 +224,28 @@ const Sidebar = ({ children }) => {
                 />
               ))}
             </nav>
+
+            <div className="sidebar-section-label">Infrastructure</div>
+            <nav className="sidebar-nav">
+              {infraNav.map((item) => (
+                <NavItem
+                  key={item.path}
+                  {...item}
+                  isActive={location.pathname.startsWith(item.path)}
+                />
+              ))}
+            </nav>
+
+            <div className="sidebar-shortcuts-box" style={{ marginTop: 'auto', padding: '10px', borderRadius: 5, background: 'rgba(255,255,255,0.02)', border: '1px solid var(--color-border-muted)', display: 'flex', flexDirection: 'column', gap: 6 }}>
+              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', fontSize: 10.5, color: 'var(--color-text-muted)' }}>
+                <span>Command Palette</span>
+                <kbd style={{ fontSize: 9.5, fontFamily: 'var(--font-mono)', color: 'var(--color-text-dim)', padding: '1px 5px', border: '1px solid var(--color-border)', borderRadius: 3 }}>Ctrl+K</kbd>
+              </div>
+              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', fontSize: 10.5, color: 'var(--color-text-muted)' }}>
+                <span>Toggle Sidebar</span>
+                <kbd style={{ fontSize: 9.5, fontFamily: 'var(--font-mono)', color: 'var(--color-text-dim)', padding: '1px 5px', border: '1px solid var(--color-border)', borderRadius: 3 }}>Ctrl+\</kbd>
+              </div>
+            </div>
           </div>
 
           {/* Bottom Utility Actions */}

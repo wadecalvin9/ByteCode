@@ -12,6 +12,7 @@ import {
   Search
 } from 'lucide-react';
 import { agentsApi } from '../utils/api';
+import { useOperatorEvents } from '../utils/useOperatorEvents';
 import { Link } from 'react-router-dom';
 
 const NetworkNode = ({ agent, x, y, isCenter }) => {
@@ -39,7 +40,7 @@ const NetworkNode = ({ agent, x, y, isCenter }) => {
         {!isCenter && (
           <div className="node-info-popup">
             <div className="font-bold">{agent.hostname}</div>
-            <div className="text-[10px] opacity-70">{agent.ip_address}</div>
+            <div className="text-[10px] opacity-70">{agent.external_ip || agent.internal_ip || '—'}</div>
             <div className={`text-[10px] ${isOnline ? 'text-green-400' : 'text-slate-400'}`}>
               {isOnline ? 'CONNECTED' : 'DISCONNECTED'}
             </div>
@@ -77,11 +78,16 @@ const NetworkPage = () => {
   const [agents, setAgents] = useState([]);
   const [loading, setLoading] = useState(true);
   const [searchQuery, setSearchQuery] = useState('');
+  const [socksStatus, setSocksStatus] = useState({ listening: false, port: 1080, activeAgentId: null, activeStreams: 0 });
 
   const fetchAgents = async () => {
     try {
-      const data = await agentsApi.list();
+      const [data, socks] = await Promise.all([
+        agentsApi.list(),
+        agentsApi.socksStatus().catch(() => null),
+      ]);
       setAgents(data.agents || []);
+      if (socks) setSocksStatus(socks);
     } catch (err) {
       console.error(err);
     } finally {
@@ -94,13 +100,18 @@ const NetworkPage = () => {
       await fetchAgents();
     };
     init();
-    const interval = setInterval(fetchAgents, 5000);
+    const interval = setInterval(fetchAgents, 10000);
     return () => clearInterval(interval);
   }, []);
 
+  useOperatorEvents(() => {
+    fetchAgents();
+  });
+
   const filteredAgents = agents.filter(a => 
     a.hostname.toLowerCase().includes(searchQuery.toLowerCase()) ||
-    a.ip_address?.includes(searchQuery)
+    a.external_ip?.includes(searchQuery) ||
+    a.internal_ip?.includes(searchQuery)
   );
 
   const nodePositions = useMemo(() => {
@@ -143,7 +154,49 @@ const NetworkPage = () => {
         </div>
       </header>
 
-      <section className="network-map-container mt-6">
+      {/* SOCKS5 Pivot Control Bar */}
+      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '8px 12px', borderRadius: 4, background: 'var(--color-surface)', border: '1px solid var(--color-border)', gap: 12 }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 11.5 }}>
+          <span style={{ width: 6, height: 6, borderRadius: '50%', background: socksStatus.listening ? 'var(--color-success)' : 'var(--color-text-dim)' }} />
+          <span style={{ fontWeight: 600, color: 'var(--color-text-header)' }}>SOCKS5 Pivot</span>
+          <span style={{ fontFamily: 'var(--font-mono)', fontSize: 11, color: 'var(--color-text-muted)' }}>127.0.0.1:{socksStatus.port}</span>
+          {socksStatus.activeStreams > 0 && (
+            <span className="type-badge">{socksStatus.activeStreams} active</span>
+          )}
+        </div>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+          <span style={{ fontSize: 11, color: 'var(--color-text-muted)' }}>Route via:</span>
+          <select
+            value={socksStatus.activeAgentId || ''}
+            onChange={async (e) => {
+              try {
+                const updated = await agentsApi.setSocksTarget(e.target.value || null);
+                setSocksStatus(updated);
+              } catch (err) {
+                console.error(err);
+              }
+            }}
+            style={{
+              background: 'var(--color-surface-raised)',
+              border: '1px solid var(--color-border)',
+              borderRadius: 4,
+              color: 'var(--color-text-header)',
+              fontSize: 11.5,
+              padding: '4px 8px',
+              outline: 'none',
+            }}
+          >
+            <option value="">Disabled (No target)</option>
+            {agents.filter(a => a.connection_status === 'online').map(a => (
+              <option key={a.id} value={a.id}>
+                {a.hostname} ({a.external_ip || a.internal_ip || a.id.slice(0, 8)})
+              </option>
+            ))}
+          </select>
+        </div>
+      </div>
+
+      <section className="network-map-container">
         <div className="network-canvas">
           {/* Background Grid */}
           <div className="network-grid" />
