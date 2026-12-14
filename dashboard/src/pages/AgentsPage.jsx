@@ -3,6 +3,7 @@ import { Search, Trash2, ChevronRight, Monitor, Cpu, Loader2, RefreshCw, MapPin 
 import { Link } from 'react-router-dom';
 import { agentsApi } from '../utils/api';
 import { formatDistanceToNow } from 'date-fns';
+import ConfirmDialog from '../components/ConfirmDialog';
 
 const AgentsPage = () => {
   const [agents,      setAgents]      = useState([]);
@@ -10,6 +11,7 @@ const AgentsPage = () => {
   const [loading,     setLoading]     = useState(true);
   const [searchQuery, setSearchQuery] = useState('');
   const [purging,     setPurging]     = useState(null);
+  const [purgeTarget, setPurgeTarget] = useState(null);
 
   const fetchAgents = async () => {
     try {
@@ -21,21 +23,37 @@ const AgentsPage = () => {
   };
 
   useEffect(() => {
-    fetchAgents();
-    const interval = setInterval(fetchAgents, 5000);
-    return () => clearInterval(interval);
+    let active = true;
+    const load = async () => {
+      try {
+        const data = await agentsApi.list();
+        if (!active) return;
+        setAgents(data.agents);
+        setStats(data.stats);
+      } catch (err) { console.error(err); }
+      finally { if (active) setLoading(false); }
+    };
+    load();
+    const interval = setInterval(load, 5000);
+    return () => { active = false; clearInterval(interval); };
   }, []);
 
-  const handlePurge = async (e, id, hostname) => {
+  const handlePurge = (e, id, hostname) => {
     e.preventDefault();
-    if (!window.confirm(`Remove ${hostname} from the database?`)) return;
+    setPurgeTarget({ id, hostname });
+  };
+
+  const confirmPurge = async () => {
+    if (!purgeTarget) return;
+    const { id } = purgeTarget;
+    setPurgeTarget(null);
     setPurging(id);
     try {
       await agentsApi.purge(id);
       setAgents(prev => prev.filter(a => a.id !== id));
       const data = await agentsApi.list();
       setStats(data.stats);
-    } catch (err) { alert('Failed: ' + err.message); }
+    } catch (err) { console.error('Purge failed:', err.message); }
     finally { setPurging(null); }
   };
 
@@ -189,6 +207,15 @@ const AgentsPage = () => {
           </table>
         </div>
       </div>
+
+      <ConfirmDialog
+        open={!!purgeTarget}
+        title="Purge Endpoint"
+        message={`Permanently remove ${purgeTarget?.hostname || 'this endpoint'} and its history from the database?`}
+        confirmLabel="Purge"
+        onConfirm={confirmPurge}
+        onCancel={() => setPurgeTarget(null)}
+      />
     </div>
   );
 };

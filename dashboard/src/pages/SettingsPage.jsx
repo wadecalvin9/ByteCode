@@ -139,17 +139,20 @@ const SettingsPage = () => {
                 {[
                   { icon: HardDrive, title: 'SQLite Storage', desc: 'All operational data persists in bytecode.db. Server restarts do not wipe data.' },
                   { icon: Server,    title: 'Server Status',  desc: 'Express server runs as a subprocess managed by the Electron process.' },
-                ].map(({ icon: Icon, title, desc }) => (
-                  <div key={title} style={{ display: 'flex', gap: 12, padding: 14, borderRadius: 8, background: 'var(--color-surface-raised)', border: '1px solid var(--color-border-muted)' }}>
-                    <div style={{ padding: 8, borderRadius: 7, background: 'rgba(59,130,246,0.08)', color: 'var(--color-primary)', flexShrink: 0, display: 'flex', alignItems: 'center' }}>
-                      <Icon size={15} />
+                ].map((item) => {
+                  const ItemIcon = item.icon;
+                  return (
+                    <div key={item.title} style={{ display: 'flex', gap: 12, padding: 14, borderRadius: 8, background: 'var(--color-surface-raised)', border: '1px solid var(--color-border-muted)' }}>
+                      <div style={{ padding: 8, borderRadius: 7, background: 'rgba(59,130,246,0.08)', color: 'var(--color-primary)', flexShrink: 0, display: 'flex', alignItems: 'center' }}>
+                        <ItemIcon size={15} />
+                      </div>
+                      <div>
+                        <div style={{ fontSize: 12, fontWeight: 600, color: 'var(--color-text-header)', marginBottom: 4 }}>{item.title}</div>
+                        <p style={{ fontSize: 11, color: 'var(--color-text-muted)', lineHeight: 1.6 }}>{item.desc}</p>
+                      </div>
                     </div>
-                    <div>
-                      <div style={{ fontSize: 12, fontWeight: 600, color: 'var(--color-text-header)', marginBottom: 4 }}>{title}</div>
-                      <p style={{ fontSize: 11, color: 'var(--color-text-muted)', lineHeight: 1.6 }}>{desc}</p>
-                    </div>
-                  </div>
-                ))}
+                  );
+                })}
               </div>
 
               <div style={S.notice}>

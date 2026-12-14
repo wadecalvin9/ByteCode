@@ -76,7 +76,7 @@ const ResultRow = ({ result }) => {
 
     if (isBinaryOrDownload) {
       let payloadObj = {};
-      try { payloadObj = typeof result.task_payload === 'string' ? JSON.parse(result.task_payload) : (result.task_payload || {}); } catch(e) {}
+      try { payloadObj = typeof result.task_payload === 'string' ? JSON.parse(result.task_payload) : (result.task_payload || {}); } catch { /* ignore invalid JSON */ }
       const targetPath = payloadObj.path || 'exfiltrated_file';
       const filename = targetPath.split(/[\\/]/).pop() || 'file.bin';
 

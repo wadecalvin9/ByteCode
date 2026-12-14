@@ -28,10 +28,10 @@
   --font-sans: "Geist", "system-ui", "sans-serif";
   --font-mono: "Geist Mono", "monospace";
 
-  --radius-sm: 6px;
-  --radius-md: 10px;
-  --radius-lg: 14px;
-  --radius-xl: 18px;
+  --radius-sm: 4px;
+  --radius-md: 5px;
+  --radius-lg: 6px;
+  --radius-xl: 8px;
 }
 
 /* ═══════════════════════════════════════════
@@ -60,6 +60,7 @@
 
   code, pre, .font-mono {
     font-family: var(--font-mono) !important;
+    font-variant-numeric: tabular-nums;
   }
 }
 
@@ -98,14 +99,146 @@
 @layer components {
   .app-shell {
     display: flex;
+    flex-direction: column;
     height: 100vh;
     width: 100vw;
     overflow: hidden;
+    background: var(--color-background);
+  }
+
+  .app-body {
+    flex: 1;
+    display: flex;
+    min-height: 0;
+    overflow: hidden;
+  }
+
+  /* ── Desktop Titlebar ─────────────────────── */
+  .desktop-titlebar {
+    height: 30px;
+    flex-shrink: 0;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 0 0 0 12px;
+    background: #090c10;
+    border-bottom: 1px solid var(--color-border);
+    -webkit-app-region: drag;
+    user-select: none;
+  }
+
+  .titlebar-left {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    font-size: 11px;
+    color: var(--color-text-muted);
+  }
+
+  .titlebar-brand {
+    font-weight: 600;
+    color: var(--color-text-header);
+    letter-spacing: -0.01em;
+  }
+
+  .titlebar-sep {
+    color: var(--color-text-dim);
+  }
+
+  .titlebar-controls {
+    display: flex;
+    align-items: stretch;
+    height: 100%;
+    -webkit-app-region: no-drag;
+  }
+
+  .titlebar-btn {
+    width: 38px;
+    height: 100%;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    background: transparent;
+    border: none;
+    color: var(--color-text-muted);
+    cursor: pointer;
+    transition: background 0.12s, color 0.12s;
+  }
+
+  .titlebar-btn:hover {
+    background: rgba(255,255,255,0.06);
+    color: var(--color-text-header);
+  }
+
+  .titlebar-btn.close:hover {
+    background: #dc2626;
+    color: #fff;
+  }
+
+  .titlebar-search-btn {
+    -webkit-app-region: no-drag;
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    height: 20px;
+    padding: 0 8px;
+    border-radius: 3px;
+    background: var(--color-surface-raised);
+    border: 1px solid var(--color-border);
+    color: var(--color-text-muted);
+    font-size: 11px;
+    cursor: pointer;
+    font-family: var(--font-sans);
+    transition: border-color 0.12s, color 0.12s;
+  }
+
+  .titlebar-search-btn:hover {
+    border-color: rgba(255,255,255,0.16);
+    color: var(--color-text-header);
+  }
+
+  /* ── Desktop Status Bar ───────────────────── */
+  .desktop-statusbar {
+    height: 22px;
+    flex-shrink: 0;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 0 10px;
+    background: #090c10;
+    border-top: 1px solid var(--color-border);
+    font-size: 10.5px;
+    color: var(--color-text-muted);
+    font-variant-numeric: tabular-nums;
+    user-select: none;
+  }
+
+  .statusbar-group {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+  }
+
+  .statusbar-item {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+  }
+
+  .statusbar-dot {
+    width: 6px;
+    height: 6px;
+    border-radius: 50%;
+    background: var(--color-success);
+  }
+
+  .statusbar-dot.offline {
+    background: var(--color-error);
   }
 
   /* ── Sidebar ──────────────────────────────── */
   .icon-sidebar {
-    width: 220px;
+    width: 192px;
     flex-shrink: 0;
     display: flex;
     flex-direction: column;
@@ -117,16 +250,16 @@
   .sidebar-header {
     display: flex;
     align-items: center;
-    gap: 10px;
-    padding: 20px 16px 16px;
+    gap: 8px;
+    padding: 12px 12px 10px;
     border-bottom: 1px solid var(--color-border-muted);
     flex-shrink: 0;
   }
 
   .sidebar-logo-icon {
-    width: 28px;
-    height: 28px;
-    border-radius: 7px;
+    width: 22px;
+    height: 22px;
+    border-radius: 4px;
     background: var(--color-primary);
     display: flex;
     align-items: center;
@@ -175,14 +308,14 @@
   .sidebar-icon-btn {
     display: flex;
     align-items: center;
-    gap: 10px;
-    padding: 7px 8px;
+    gap: 8px;
+    padding: 6px 8px;
     border-radius: var(--radius-sm);
     color: var(--color-text-muted);
     text-decoration: none;
-    font-size: 13px;
+    font-size: 12px;
     font-weight: 500;
-    transition: background 0.15s, color 0.15s;
+    transition: background 0.12s, color 0.12s;
     cursor: pointer;
     border: none;
     background: none;
@@ -279,14 +412,14 @@
 
   /* ── Top Bar ── */
   .topbar {
-    height: 48px;
+    height: 40px;
     flex-shrink: 0;
     display: flex;
     align-items: center;
-    padding: 0 24px;
+    padding: 0 14px;
     border-bottom: 1px solid var(--color-border);
     background: var(--color-surface);
-    gap: 16px;
+    gap: 12px;
   }
 
   .topbar-title {
@@ -944,18 +1077,19 @@
   }
 
   .btn {
-    padding: 7px 14px;
-    border-radius: var(--radius-md);
+    padding: 5px 10px;
+    border-radius: var(--radius-sm);
     font-weight: 600;
-    transition: all 0.15s;
+    transition: background 0.12s, color 0.12s, border-color 0.12s;
     display: inline-flex;
     align-items: center;
     justify-content: center;
-    gap: 6px;
+    gap: 5px;
     cursor: pointer;
     border: none;
     font-family: var(--font-sans);
-    font-size: 12px;
+    font-size: 11.5px;
+    line-height: 1.3;
     white-space: nowrap;
   }
 
@@ -982,13 +1116,13 @@
   .input {
     background: var(--color-surface-raised);
     border: 1px solid var(--color-border);
-    border-radius: var(--radius-md);
-    padding: 7px 12px;
+    border-radius: var(--radius-sm);
+    padding: 5px 10px;
     outline: none;
     color: var(--color-text);
     font-size: 12px;
     font-family: var(--font-sans);
-    transition: border-color 0.15s;
+    transition: border-color 0.12s;
     width: 100%;
   }
   .input:focus { border-color: rgba(59,130,246,0.5); }

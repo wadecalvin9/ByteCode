@@ -47,8 +47,20 @@ router.post('/', verifyToken, (req, res) => {
     console.log(`[TASK] Queued ${type} for agent ${agent_id.slice(0, 8)}... (${task.id.slice(0, 8)}...)`);
 
     // Try to push via WebSocket for real-time execution
-    const pushed = wsManager.sendTask(agent_id, task);
+    let parsedPayload = task.payload;
+    try {
+      parsedPayload = JSON.parse(task.payload);
+    } catch (e) {
+      // payload is not JSON
+    }
+    const pushed = wsManager.sendTask(agent_id, {
+      id: task.id,
+      type: task.type,
+      payload: parsedPayload
+    });
     if (pushed) {
+      Task.markInProgress(task.id);
+      task.status = 'in_progress';
       console.log(`[WS] Pushed task ${task.id.slice(0, 8)} immediately to agent ${agent_id.slice(0, 8)}`);
     }
 
@@ -69,8 +81,10 @@ router.get('/download/:agentId/:filename', verifyToken, (req, res) => {
   console.log(`[DOWNLOAD] Handler reached for agent: ${req.params.agentId}, file: ${req.params.filename}`);
   try {
     const { agentId, filename } = req.params;
-    const EXFIL_DIR = path.join(__dirname, '../../exfiltrated_files');
-    const filePath = path.join(EXFIL_DIR, agentId, filename);
+    const EXFIL_DIR = path.resolve(__dirname, '../../exfiltrated_files');
+    const safeAgentId = path.basename(agentId);
+    const safeFilename = path.basename(filename);
+    const filePath = path.join(EXFIL_DIR, safeAgentId, safeFilename);
 
     if (!fs.existsSync(filePath)) {
       console.error(`[DOWNLOAD] File not found on disk: ${filePath}`);

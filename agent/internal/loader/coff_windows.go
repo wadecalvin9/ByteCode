@@ -95,7 +95,7 @@ func RunBOF(data []byte, entryName string) (string, error) {
 			}
 			
 			src := data[secPtr.PointerToRawData : secPtr.PointerToRawData+secPtr.SizeOfRawData]
-			dest := unsafe.Slice((*byte)(unsafe.Pointer(ptr)), secPtr.SizeOfRawData)
+			dest := unsafe.Slice(*(**byte)(unsafe.Pointer(&ptr)), secPtr.SizeOfRawData)
 			copy(dest, src)
 			allocSections[i].Ptr = ptr
 		}
@@ -129,7 +129,8 @@ func RunBOF(data []byte, entryName string) (string, error) {
 				symAddr = targetSec.Ptr + uintptr(sym.Value)
 			}
 
-			patchAddr := unsafe.Pointer(sec.Ptr + uintptr(rel.VirtualAddress))
+			patchVal := sec.Ptr + uintptr(rel.VirtualAddress)
+			patchAddr := unsafe.Pointer(*(**byte)(unsafe.Pointer(&patchVal)))
 			switch rel.Type {
 			case IMAGE_REL_AMD64_ADDR64:
 				*(*uintptr)(patchAddr) = symAddr

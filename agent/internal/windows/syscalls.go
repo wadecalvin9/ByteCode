@@ -24,12 +24,12 @@ func GetSyscallID(functionName string) (uint32, error) {
 	// mov eax, <SSN>
 	// 4C 8B D1 B8 <SSN>
 	
-	data := (*[32]byte)(unsafe.Pointer(ptr))
+	data := *(**[32]byte)(unsafe.Pointer(&ptr))
 	
 	for i := 0; i < 20; i++ {
 		// Look for 'mov eax, SSN' opcode (0xB8)
 		if data[i] == 0xB8 {
-			ssnPtr := unsafe.Add(unsafe.Pointer(ptr), i+1)
+			ssnPtr := unsafe.Add(unsafe.Pointer(data), i+1)
 			ssn := *(*uint32)(ssnPtr)
 			return ssn, nil
 		}

@@ -93,9 +93,11 @@ func (c *Client) Register(req *RegisterRequest) (*RegisterResponse, error) {
 	if err != nil {
 		return nil, fmt.Errorf("request error: %w", err)
 	}
-	httpReq.Header.Set("Content-Type", "application/octet-stream")
 	if len(c.Config.EncryptionKey) > 0 {
+		httpReq.Header.Set("Content-Type", "application/octet-stream")
 		httpReq.Header.Set("X-Encrypted", "true")
+	} else {
+		httpReq.Header.Set("Content-Type", "application/json")
 	}
 
 	resp, err := c.httpClient.Do(httpReq)
@@ -154,10 +156,12 @@ func (c *Client) Beacon() (*BeaconResponse, error) {
 	if err != nil {
 		return nil, fmt.Errorf("request error: %w", err)
 	}
-	httpReq.Header.Set("Content-Type", "application/octet-stream")
 	httpReq.Header.Set("X-Agent-Key", c.APIKey)
 	if len(c.Config.EncryptionKey) > 0 {
+		httpReq.Header.Set("Content-Type", "application/octet-stream")
 		httpReq.Header.Set("X-Encrypted", "true")
+	} else {
+		httpReq.Header.Set("Content-Type", "application/json")
 	}
 
 	resp, err := c.httpClient.Do(httpReq)
@@ -219,10 +223,12 @@ func (c *Client) SendResult(result *ResultRequest) error {
 	if err != nil {
 		return fmt.Errorf("request error: %w", err)
 	}
-	httpReq.Header.Set("Content-Type", "application/octet-stream")
 	httpReq.Header.Set("X-Agent-Key", c.APIKey)
 	if len(c.Config.EncryptionKey) > 0 {
+		httpReq.Header.Set("Content-Type", "application/octet-stream")
 		httpReq.Header.Set("X-Encrypted", "true")
+	} else {
+		httpReq.Header.Set("Content-Type", "application/json")
 	}
 
 	resp, err := c.httpClient.Do(httpReq)

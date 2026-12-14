@@ -31,20 +31,6 @@ app.use('/api/beacon', handleEncryptedTraffic, require('./routes/beacon'));
 app.use('/api/result', handleEncryptedTraffic, require('./routes/results'));
 app.use('/api/exfiltrate', handleEncryptedTraffic, require('./routes/exfiltrate'));
 
-// Immediate Purge Override
-app.post('/api/agents/purge/:id', require('./middleware/auth').verifyToken, (req, res) => {
-  const Agent = require('./models/agent');
-  console.log(`[OVERRIDE] Attempting purge for ID: ${req.params.id}`);
-  try {
-    Agent.remove(req.params.id);
-    console.log(`[OVERRIDE] Agent ${req.params.id} PURGED`);
-    res.json({ ok: true });
-  } catch (err) {
-    console.error('[OVERRIDE] Purge Error:', err.message);
-    res.status(500).json({ error: err.message });
-  }
-});
-
 // Dashboard routes (JWT protected)
 app.use('/api/auth', require('./routes/auth'));
 app.use('/api/agents', require('./routes/agents'));
@@ -69,7 +55,7 @@ app.use(express.static(distPath));
 app.use('/exfiltrated', (req, res, next) => {
   console.log(`[DOWNLOAD] Request for exfiltrated file: ${req.url}`);
   next();
-}, express.static(path.join(__dirname, '../../exfiltrated_files')));
+}, express.static(path.join(__dirname, '../exfiltrated_files')));
 
 // Catch-all for SPA routing (must be after /api routes)
 app.get('*', (req, res, next) => {

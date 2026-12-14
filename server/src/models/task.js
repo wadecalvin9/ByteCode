@@ -48,6 +48,16 @@ class Task {
   }
 
   /**
+   * Mark a task as in_progress
+   */
+  static markInProgress(taskId) {
+    db.prepare(`
+      UPDATE tasks SET status = 'in_progress', picked_at = datetime('now')
+      WHERE id = ?
+    `).run(taskId);
+  }
+
+  /**
    * Mark a task as completed
    */
   static complete(taskId) {

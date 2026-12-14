@@ -31,6 +31,55 @@ import {
 } from 'lucide-react';
 import { agentsApi, tasksApi } from '../utils/api';
 import { format, formatDistanceToNow } from 'date-fns';
+import ConfirmDialog from '../components/ConfirmDialog';
+import LiveTerminal from '../components/LiveTerminal';
+
+const CollapsibleJson = ({ raw, parsed, resultId, onOpenTab, tabLabel }) => {
+  const formatted = useMemo(() => JSON.stringify(parsed, null, 2), [parsed]);
+  const lineCount = useMemo(() => formatted.split('\n').length, [formatted]);
+  const isLarge = lineCount > 10;
+  const [expanded, setExpanded] = useState(!isLarge);
+
+  const summary = Array.isArray(parsed)
+    ? `${parsed.length} items • ${lineCount} lines`
+    : `${Object.keys(parsed || {}).length} keys • ${lineCount} lines`;
+
+  return (
+    <div style={{ background: 'var(--color-surface)', borderRadius: 4, border: '1px solid var(--color-border)', overflow: 'hidden' }}>
+      <div style={{ padding: '4px 10px', background: 'var(--color-surface-raised)', borderBottom: expanded ? '1px solid var(--color-border-muted)' : 'none', display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+          <span style={{ fontSize: 10, fontWeight: 600, color: 'var(--color-text-muted)', textTransform: 'uppercase', letterSpacing: '0.05em' }}>JSON</span>
+          <span style={{ fontSize: 10.5, fontFamily: 'var(--font-mono)', color: 'var(--color-text-dim)' }}>{summary}</span>
+        </div>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+          {onOpenTab && (
+            <button type="button" onClick={onOpenTab}
+              style={{ background: 'none', border: 'none', color: 'var(--color-primary)', fontSize: 10.5, cursor: 'pointer', fontWeight: 600 }}>
+              Open {tabLabel}
+            </button>
+          )}
+          {isLarge && (
+            <button type="button" onClick={() => setExpanded(v => !v)}
+              style={{ background: 'none', border: 'none', color: 'var(--color-text-muted)', fontSize: 10.5, cursor: 'pointer', fontWeight: 600 }}>
+              {expanded ? 'Collapse' : 'Expand'}
+            </button>
+          )}
+          <button type="button" onClick={() => {
+            const blob = new Blob([raw], { type: 'application/json' });
+            const url = URL.createObjectURL(blob);
+            const a = document.createElement('a'); a.href = url; a.download = `result_${resultId}.json`; a.click();
+            URL.revokeObjectURL(url);
+          }} style={{ background: 'none', border: 'none', color: 'var(--color-text-muted)', fontSize: 10.5, cursor: 'pointer', fontWeight: 600 }}>Export</button>
+        </div>
+      </div>
+      {expanded && (
+        <pre style={{ padding: '8px 10px', fontSize: 11, fontFamily: 'var(--font-mono)', color: 'var(--color-text)', margin: 0, overflowX: 'auto', maxHeight: 360, lineHeight: 1.45 }}>
+          {formatted}
+        </pre>
+      )}
+    </div>
+  );
+};
 
 const AgentDetailPage = () => {
   const { id } = useParams();
@@ -49,11 +98,9 @@ const AgentDetailPage = () => {
   const [pendingTasks, setPendingTasks] = useState([]);
   const [autoScroll, setAutoScroll] = useState(true);
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
-  const [isMonitoring, setIsMonitoring] = useState(false);
-  const seenPsPids = useRef(new Set());
-  const seenNetKeys = useRef(new Set());
-  const [highlightedPids, setHighlightedPids] = useState(new Set());
-  const [highlightedNetKeys, setHighlightedNetKeys] = useState(new Set());
+  const [isMonitoring] = useState(false);
+  const [consoleFilter, setConsoleFilter] = useState('');
+  const [confirmState, setConfirmState] = useState({ open: false, title: '', message: '', confirmLabel: 'Confirm', onConfirm: null });
   const [clearedAt, setClearedAt] = useState(() => {
     return localStorage.getItem(`bytecode_clear_${id}`) || null;
   });
@@ -131,7 +178,7 @@ const AgentDetailPage = () => {
       fetchDetails();
       return result;
     } catch (err) {
-      alert(err.message);
+      addToast(err.message, 'error');
     }
   }, [id, fetchDetails, addToast]);
 
@@ -148,19 +195,50 @@ const AgentDetailPage = () => {
     const newLength = (data?.results?.length || 0) + pendingTasks.length;
     if (newLength > lastResultsLength.current) {
       if (autoScroll && activeTab === 'console') {
-        resultEndRef.current?.scrollIntoView({ behavior: 'smooth' });
+        resultEndRef.current?.scrollIntoView({ behavior: 'auto' });
       }
       lastResultsLength.current = newLength;
     }
   }, [data?.results, pendingTasks.length, autoScroll, activeTab]);
 
-  const handleKillAgent = async () => {
-    if (window.confirm('Are you sure you want to terminate this agent? It will no longer respond to beacons.')) {
-      try {
-        await agentsApi.kill(id);
-        navigate('/agents');
-      } catch (err) { alert(err.message); }
-    }
+  useEffect(() => {
+    const tabOrder = ['console', 'pty', 'processes', 'network', 'files', 'bof'];
+    const onKeyDown = (e) => {
+      if (!(e.ctrlKey || e.metaKey)) return;
+      const key = e.key.toLowerCase();
+      if (key === 'b') {
+        e.preventDefault();
+        setSidebarCollapsed((v) => !v);
+      } else if (key === 'l') {
+        e.preventDefault();
+        const now = new Date().toISOString();
+        localStorage.setItem(`bytecode_clear_${id}`, now);
+        setClearedAt(now);
+      } else if (['1', '2', '3', '4', '5', '6'].includes(key)) {
+        e.preventDefault();
+        setActiveTab(tabOrder[Number(key) - 1]);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [id]);
+
+  const handleKillAgent = () => {
+    setConfirmState({
+      open: true,
+      title: 'Terminate Endpoint',
+      message: `Terminate ${data?.agent?.hostname || 'this agent'}? It will stop responding to beacons.`,
+      confirmLabel: 'Terminate',
+      onConfirm: async () => {
+        setConfirmState((s) => ({ ...s, open: false }));
+        try {
+          await agentsApi.kill(id);
+          navigate('/agents');
+        } catch (err) {
+          addToast(err.message, 'error');
+        }
+      },
+    });
   };
 
   const handleCommand = async (e) => {
@@ -263,7 +341,6 @@ const AgentDetailPage = () => {
   };
 
   const renderOutput = (res) => {
-    const output = res.output;
     if (res.output && res.output.startsWith('SCREENSHOT:')) {
       const dataUri = res.output.replace('SCREENSHOT:', '');
       return (
@@ -295,7 +372,7 @@ const AgentDetailPage = () => {
               const url = window.URL.createObjectURL(blob);
               const a = document.createElement('a'); a.href = url; a.download = filename;
               document.body.appendChild(a); a.click(); window.URL.revokeObjectURL(url); document.body.removeChild(a);
-            } catch (err) { alert(err.message); }
+            } catch (err) { addToast(err.message, 'error'); }
           }} className="btn btn-primary" style={{ fontSize: 11 }}>Download File</button>
         </div>
       );
@@ -306,7 +383,7 @@ const AgentDetailPage = () => {
 
     if (isBinaryOrDownload) {
       let payloadObj = {};
-      try { payloadObj = typeof res.task_payload === 'string' ? JSON.parse(res.task_payload) : (res.task_payload || {}); } catch(e) {}
+      try { payloadObj = typeof res.task_payload === 'string' ? JSON.parse(res.task_payload) : (res.task_payload || {}); } catch { /* ignore invalid JSON */ }
       const targetPath = payloadObj.path || 'exfiltrated_file';
       const filename = targetPath.split(/[\\/]/).pop() || 'file.bin';
 
@@ -333,33 +410,29 @@ const AgentDetailPage = () => {
     if (res.output && (res.output.trim().startsWith('{') || res.output.trim().startsWith('['))) {
       try {
         const parsed = JSON.parse(res.output);
+        const tabMap = { ps_json: ['processes', 'Processes'], netstat_json: ['network', 'Network'], ls_json: ['files', 'Files'] };
+        const mapped = tabMap[res.task_type];
         return (
-          <div style={{ background: 'var(--color-background)', borderRadius: 8, border: '1px solid var(--color-border-muted)', overflow: 'hidden' }}>
-            <div style={{ padding: '6px 12px', background: 'var(--color-surface-raised)', borderBottom: '1px solid var(--color-border-muted)', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-              <span style={{ fontSize: 10, fontWeight: 600, color: 'var(--color-text-dim)', textTransform: 'uppercase' }}>JSON Output</span>
-              <button onClick={() => {
-                const blob = new Blob([res.output], { type: 'application/json' });
-                const url = URL.createObjectURL(blob);
-                const a = document.createElement('a'); a.href = url; a.download = `result_${res.id}.json`; a.click();
-              }} style={{ background: 'none', border: 'none', color: 'var(--color-primary)', fontSize: 10, cursor: 'pointer', fontWeight: 600 }}>Export</button>
-            </div>
-            <pre style={{ padding: 12, fontSize: 11, fontFamily: 'var(--font-mono)', color: 'var(--color-text)', margin: 0, overflowX: 'auto' }}>
-              {JSON.stringify(parsed, null, 2)}
-            </pre>
-          </div>
+          <CollapsibleJson
+            raw={res.output}
+            parsed={parsed}
+            resultId={res.id}
+            onOpenTab={mapped ? () => setActiveTab(mapped[0]) : undefined}
+            tabLabel={mapped ? mapped[1] : undefined}
+          />
         );
-      } catch {}
+      } catch { /* ignore invalid JSON */ }
     }
 
     return (
-      <pre style={{ margin: 0, padding: 12, borderRadius: 8, background: 'var(--color-background)', border: '1px solid var(--color-border-muted)', fontFamily: 'var(--font-mono)', fontSize: 11, color: 'var(--color-text)', whiteSpace: 'pre-wrap', lineHeight: 1.6 }}>
+      <pre style={{ margin: 0, padding: '8px 10px', borderRadius: 4, background: 'var(--color-surface)', border: '1px solid var(--color-border)', fontFamily: 'var(--font-mono)', fontSize: 11.5, color: 'var(--color-text)', whiteSpace: 'pre-wrap', lineHeight: 1.45 }}>
         {res.output || (res.error ? `ERROR: ${res.error}` : 'No output')}
       </pre>
     );
   };
 
   const agent = data?.agent;
-  const results = data?.results || [];
+  const results = useMemo(() => data?.results || [], [data?.results]);
   const isOnline = agent && agent.connection_status === 'online';
 
   const psList = useMemo(() => {
@@ -418,73 +491,79 @@ const AgentDetailPage = () => {
     <div style={{ flex: 1, display: 'flex', flexDirection: 'column', overflow: 'hidden', minHeight: 0, background: 'var(--color-background)' }}>
       {/* ── Top Header Strip ── */}
       <div className="topbar">
-        <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
           <button onClick={() => navigate('/agents')} className="btn btn-secondary" style={{ padding: '4px 8px' }}>
-            <ChevronLeft size={14} /> Back
+            <ChevronLeft size={13} /> Back
           </button>
-          <button onClick={() => setSidebarCollapsed(!sidebarCollapsed)} className="btn btn-secondary" style={{ padding: '4px 8px' }} title="Toggle info panel">
-            <ActivityIcon size={14} />
+          <button onClick={() => setSidebarCollapsed(!sidebarCollapsed)} className="btn btn-secondary" style={{ padding: '4px 7px' }} title="Toggle inspector">
+            <ActivityIcon size={13} />
           </button>
         </div>
 
-        <div style={{ display: 'flex', alignItems: 'center', gap: 8, flex: 1, marginLeft: 8 }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 8, flex: 1, minWidth: 0 }}>
           <div className={`agent-dot ${isOnline ? 'online' : ''}`} />
-          <span style={{ fontSize: 13, fontWeight: 700, color: 'var(--color-text-header)' }}>{agent.hostname}</span>
-          <span style={{ fontSize: 11, fontFamily: 'var(--font-mono)', color: 'var(--color-text-dim)' }}>({agent.id})</span>
+          <span style={{ fontSize: 12.5, fontWeight: 600, color: 'var(--color-text-header)', letterSpacing: '-0.01em' }}>{agent.hostname}</span>
+          <span
+            onClick={() => { navigator.clipboard?.writeText(agent.id); addToast('Agent ID copied', 'info'); }}
+            title={`Click to copy full ID: ${agent.id}`}
+            style={{ fontSize: 11, fontFamily: 'var(--font-mono)', color: 'var(--color-text-muted)', cursor: 'pointer', padding: '1px 6px', borderRadius: 3, background: 'var(--color-surface-raised)', border: '1px solid var(--color-border-muted)' }}
+          >
+            {agent.id.slice(0, 8)}
+          </span>
         </div>
 
-        <div style={{ display: 'flex', alignItems: 'center', gap: 16 }}>
-          <div style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 11, color: 'var(--color-text-muted)' }}>
-            <span>Last seen:</span>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 5, fontSize: 11, color: 'var(--color-text-muted)', fontVariantNumeric: 'tabular-nums' }}>
+            <span>Seen</span>
             <span style={{ fontWeight: 600, color: 'var(--color-text)' }}>{agent.last_seen ? formatDistanceToNow(new Date(agent.last_seen), { addSuffix: true }) : 'Never'}</span>
           </div>
-          <button onClick={handleKillAgent} className="btn btn-danger" style={{ fontSize: 11 }}>
-            <Trash2 size={13} /> Terminate
+          <button onClick={handleKillAgent} className="btn btn-danger" style={{ padding: '4px 9px', fontSize: 11 }}>
+            <Trash2 size={12} /> Terminate
           </button>
         </div>
       </div>
 
       {/* ── Main Layout ── */}
       <div style={{ flex: 1, display: 'flex', overflow: 'hidden', minHeight: 0 }}>
-        {/* Left Sidebar */}
+        {/* Left Inspector */}
         {!sidebarCollapsed && (
-          <div style={{ width: 240, flexShrink: 0, borderRight: '1px solid var(--color-border)', background: 'var(--color-surface)', overflowY: 'auto', padding: 16, display: 'flex', flexDirection: 'column', gap: 20 }}>
+          <div style={{ width: 224, flexShrink: 0, borderRight: '1px solid var(--color-border)', background: 'var(--color-surface)', overflowY: 'auto', display: 'flex', flexDirection: 'column' }}>
             {/* Specs */}
-            <div>
-              <div style={{ fontSize: 10, fontWeight: 700, color: 'var(--color-text-dim)', textTransform: 'uppercase', letterSpacing: '0.08em', marginBottom: 8 }}>Endpoint Specs</div>
-              <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+            <div style={{ padding: '10px 12px', borderBottom: '1px solid var(--color-border-muted)' }}>
+              <div style={{ fontSize: 10, fontWeight: 600, color: 'var(--color-text-muted)', textTransform: 'uppercase', letterSpacing: '0.06em', marginBottom: 6 }}>Endpoint</div>
+              <div style={{ display: 'flex', flexDirection: 'column' }}>
                 {[
                   { label: 'OS', value: agent.os, icon: Monitor },
                   { label: 'Arch', value: agent.arch, icon: Cpu },
                   { label: 'PID', value: agent.pid, icon: ActivityIcon },
-                  { label: 'IP', value: agent.ip_address || '0.0.0.0', icon: Wifi },
+                  { label: 'IP', value: agent.ip_address || agent.internal_ip || '0.0.0.0', icon: Wifi },
                 ].map((item, i) => (
-                  <div key={i} style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '6px 10px', borderRadius: 6, background: 'var(--color-surface-raised)', border: '1px solid var(--color-border-muted)' }}>
+                  <div key={i} style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', height: 24, borderBottom: i < 3 ? '1px solid var(--color-border-muted)' : 'none' }}>
                     <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-                      <item.icon size={12} style={{ color: 'var(--color-text-muted)' }} />
+                      <item.icon size={11} style={{ color: 'var(--color-text-dim)' }} />
                       <span style={{ fontSize: 11, color: 'var(--color-text-muted)' }}>{item.label}</span>
                     </div>
-                    <span style={{ fontSize: 11, fontFamily: 'var(--font-mono)', fontWeight: 600, color: 'var(--color-text-header)' }}>{item.value}</span>
+                    <span style={{ fontSize: 11, fontFamily: 'var(--font-mono)', fontWeight: 500, color: 'var(--color-text-header)' }}>{item.value}</span>
                   </div>
                 ))}
               </div>
             </div>
 
             {/* Quick Commands */}
-            <div>
-              <div style={{ fontSize: 10, fontWeight: 700, color: 'var(--color-text-dim)', textTransform: 'uppercase', letterSpacing: '0.08em', marginBottom: 8 }}>Quick Shortcuts</div>
-              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 6 }}>
+            <div style={{ padding: '10px 12px', borderBottom: '1px solid var(--color-border-muted)' }}>
+              <div style={{ fontSize: 10, fontWeight: 600, color: 'var(--color-text-muted)', textTransform: 'uppercase', letterSpacing: '0.06em', marginBottom: 6 }}>Actions</div>
+              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 4 }}>
                 {[
                   { label: 'Processes', icon: Cpu, type: 'ps_json' },
                   { label: 'Network', icon: Wifi, type: 'netstat_json' },
                   { label: 'Files', icon: Folder, type: 'ls_json' },
-                  { label: 'Screenshot', icon: Monitor, type: 'screenshot' },
-                  { label: 'Privileges', icon: ShieldCheck, type: 'getprivs' },
+                  { label: 'Screen', icon: Monitor, type: 'screenshot' },
+                  { label: 'Privs', icon: ShieldCheck, type: 'getprivs' },
                   { label: 'Revert', icon: MousePointer2, type: 'revert_self' },
                 ].map((action, i) => (
                   <button key={i} onClick={() => handleQuickAction(action.type, {})}
-                    className="btn btn-secondary" style={{ padding: '8px 6px', flexDirection: 'column', gap: 4, fontSize: 10, textAlign: 'center' }}>
-                    <action.icon size={14} style={{ color: 'var(--color-primary)' }} />
+                    className="btn btn-secondary" style={{ padding: '5px 7px', justifyContent: 'flex-start', gap: 6, fontSize: 11, fontWeight: 500 }}>
+                    <action.icon size={12} style={{ color: 'var(--color-primary)', flexShrink: 0 }} />
                     <span>{action.label}</span>
                   </button>
                 ))}
@@ -492,35 +571,44 @@ const AgentDetailPage = () => {
             </div>
 
             {/* Danger Actions */}
-            <div>
-              <div style={{ fontSize: 10, fontWeight: 700, color: 'var(--color-text-dim)', textTransform: 'uppercase', letterSpacing: '0.08em', marginBottom: 8 }}>Dangerous Operations</div>
-              <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
-                <button onClick={() => handleQuickAction('persist', {})} className="btn btn-secondary" style={{ justifyContent: 'flex-start' }}>
-                  <ShieldAlert size={13} style={{ color: 'var(--color-warning)' }} /> Persistence
+            <div style={{ padding: '10px 12px', borderBottom: '1px solid var(--color-border-muted)' }}>
+              <div style={{ fontSize: 10, fontWeight: 600, color: 'var(--color-text-muted)', textTransform: 'uppercase', letterSpacing: '0.06em', marginBottom: 6 }}>Lifecycle</div>
+              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 4 }}>
+                <button onClick={() => handleQuickAction('persist', {})} className="btn btn-secondary" style={{ padding: '5px 7px', justifyContent: 'flex-start', fontSize: 11, fontWeight: 500 }}>
+                  <ShieldAlert size={12} style={{ color: 'var(--color-warning)', flexShrink: 0 }} /> Persist
                 </button>
-                <button onClick={() => { if (confirm('Remove agent binary from target?')) handleQuickAction('self_destruct', {}); }} className="btn btn-danger" style={{ justifyContent: 'flex-start' }}>
-                  <Bomb size={13} /> Self Destruct
+                <button onClick={() => setConfirmState({
+                  open: true,
+                  title: 'Self Destruct Agent',
+                  message: 'Remove agent binary from the target host? This action cannot be undone.',
+                  confirmLabel: 'Self Destruct',
+                  onConfirm: () => {
+                    setConfirmState((s) => ({ ...s, open: false }));
+                    handleQuickAction('self_destruct', {});
+                  },
+                })} className="btn btn-danger" style={{ padding: '5px 7px', justifyContent: 'flex-start', fontSize: 11, fontWeight: 500 }}>
+                  <Bomb size={12} style={{ flexShrink: 0 }} /> Destruct
                 </button>
               </div>
             </div>
 
             {/* Notes */}
-            <div>
-              <div style={{ fontSize: 10, fontWeight: 700, color: 'var(--color-text-dim)', textTransform: 'uppercase', letterSpacing: '0.08em', marginBottom: 8 }}>Notes</div>
+            <div style={{ padding: '10px 12px', flex: 1 }}>
+              <div style={{ fontSize: 10, fontWeight: 600, color: 'var(--color-text-muted)', textTransform: 'uppercase', letterSpacing: '0.06em', marginBottom: 6 }}>Notes</div>
               <textarea
-                placeholder="Add operator notes..."
+                placeholder="Operator notes..."
                 defaultValue={(() => { try { return JSON.parse(agent.metadata || '{}').notes || ''; } catch { return ''; } })()}
                 onBlur={async (e) => {
                   const notes = e.target.value;
                   let metadata = {};
-                  try { metadata = JSON.parse(agent.metadata || '{}'); } catch {}
+                  try { metadata = JSON.parse(agent.metadata || '{}'); } catch { /* ignore invalid JSON */ }
                   if (metadata.notes === notes) return;
                   metadata.notes = notes;
                   await agentsApi.updateMetadata(id, metadata);
                   addToast('Notes saved', 'success');
                 }}
                 className="input"
-                style={{ minHeight: 80, resize: 'none', fontSize: 11 }}
+                style={{ minHeight: 72, resize: 'vertical', fontSize: 11, lineHeight: 1.45 }}
               />
             </div>
           </div>
@@ -529,17 +617,18 @@ const AgentDetailPage = () => {
         {/* Center Panel */}
         <div style={{ flex: 1, display: 'flex', flexDirection: 'column', overflow: 'hidden', minHeight: 0, background: 'var(--color-background)' }}>
           {/* Tabs header */}
-          <div style={{ display: 'flex', borderBottom: '1px solid var(--color-border)', background: 'var(--color-surface)', padding: '0 16px' }}>
+          <div style={{ height: 34, flexShrink: 0, display: 'flex', borderBottom: '1px solid var(--color-border)', background: 'var(--color-surface)', padding: '0 10px', gap: 2 }}>
             {[
-              { id: 'console', label: 'Terminal', icon: TerminalIcon },
+              { id: 'console', label: 'Console', icon: TerminalIcon },
+              { id: 'pty', label: 'Live Shell (PTY)', icon: TerminalIcon },
               { id: 'processes', label: 'Processes', icon: Cpu },
               { id: 'network', label: 'Network', icon: Globe },
               { id: 'files', label: 'Files', icon: Folder },
               { id: 'bof', label: 'BOF Runner', icon: Zap },
             ].map(tab => (
               <button key={tab.id} onClick={() => setActiveTab(tab.id)}
-                style={{ display: 'flex', alignItems: 'center', gap: 6, padding: '12px 16px', background: 'none', border: 'none', borderBottom: activeTab === tab.id ? '2px solid var(--color-primary)' : '2px solid transparent', color: activeTab === tab.id ? 'var(--color-primary)' : 'var(--color-text-muted)', fontSize: 12, fontWeight: 600, cursor: 'pointer', fontFamily: 'var(--font-sans)', transition: 'color 0.15s' }}>
-                <tab.icon size={14} />
+                style={{ display: 'flex', alignItems: 'center', gap: 6, padding: '0 12px', height: '100%', background: 'none', border: 'none', borderBottom: activeTab === tab.id ? '2px solid var(--color-primary)' : '2px solid transparent', color: activeTab === tab.id ? 'var(--color-text-header)' : 'var(--color-text-muted)', fontSize: 11.5, fontWeight: activeTab === tab.id ? 600 : 500, cursor: 'pointer', fontFamily: 'var(--font-sans)', transition: 'color 0.12s' }}>
+                <tab.icon size={13} style={{ color: activeTab === tab.id ? 'var(--color-primary)' : 'inherit' }} />
                 {tab.label}
               </button>
             ))}
@@ -548,11 +637,72 @@ const AgentDetailPage = () => {
           {/* ── Console Tab ── */}
           {activeTab === 'console' && (
             <div style={{ flex: 1, display: 'flex', flexDirection: 'column', overflow: 'hidden', minHeight: 0, position: 'relative' }}>
-              <div className="scroll-area" style={{ flex: 1, padding: 20, display: 'flex', flexDirection: 'column', gap: 16 }}>
+              {/* Terminal Toolbar */}
+              <div style={{ height: 28, flexShrink: 0, display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '0 12px', borderBottom: '1px solid var(--color-border-muted)', background: 'var(--color-surface)' }}>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 6, flex: 1, maxWidth: 260 }}>
+                  <Search size={11} style={{ color: 'var(--color-text-dim)', flexShrink: 0 }} />
+                  <input
+                    type="text"
+                    value={consoleFilter}
+                    onChange={(e) => setConsoleFilter(e.target.value)}
+                    placeholder="Filter output..."
+                    style={{ flex: 1, background: 'transparent', border: 'none', outline: 'none', color: 'var(--color-text)', fontSize: 11, fontFamily: 'var(--font-sans)' }}
+                  />
+                </div>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                  <button
+                    type="button"
+                    onClick={() => setAutoScroll((v) => !v)}
+                    style={{
+                      background: autoScroll ? 'rgba(59,130,246,0.12)' : 'transparent',
+                      border: '1px solid var(--color-border)',
+                      borderRadius: 3,
+                      padding: '1px 7px',
+                      fontSize: 10.5,
+                      color: autoScroll ? 'var(--color-primary)' : 'var(--color-text-muted)',
+                      cursor: 'pointer',
+                      fontWeight: 500,
+                    }}
+                  >
+                    Auto-scroll: {autoScroll ? 'On' : 'Off'}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const now = new Date().toISOString();
+                      localStorage.setItem(`bytecode_clear_${id}`, now);
+                      setClearedAt(now);
+                    }}
+                    title="Clear terminal (Ctrl+L)"
+                    style={{
+                      background: 'transparent',
+                      border: '1px solid var(--color-border)',
+                      borderRadius: 3,
+                      padding: '1px 7px',
+                      fontSize: 10.5,
+                      color: 'var(--color-text-muted)',
+                      cursor: 'pointer',
+                      fontWeight: 500,
+                    }}
+                  >
+                    Clear
+                  </button>
+                </div>
+              </div>
+
+              <div className="scroll-area" style={{ flex: 1, padding: '12px 16px', display: 'flex', flexDirection: 'column', gap: 12 }}>
                 {(() => {
                   const sortedResults = [...results].sort((a, b) => new Date(a.created_at) - new Date(b.created_at));
                   let allItems = [...sortedResults, ...pendingTasks].sort((a, b) => new Date(a.created_at) - new Date(b.created_at));
                   if (clearedAt) allItems = allItems.filter(item => new Date(item.created_at).getTime() > new Date(clearedAt).getTime());
+                  if (consoleFilter.trim()) {
+                    const q = consoleFilter.trim().toLowerCase();
+                    allItems = allItems.filter(item =>
+                      (item.task_type || '').toLowerCase().includes(q) ||
+                      (item.output || '').toLowerCase().includes(q) ||
+                      (item.task_payload || '').toLowerCase().includes(q)
+                    );
+                  }
 
                   if (allItems.length === 0) {
                     return <div className="dash-empty"><p>No console history. Type 'help' or run a command.</p></div>;
@@ -562,16 +712,16 @@ const AgentDetailPage = () => {
                     const isPending = !res.status || res.status === 'pending';
                     const payload = typeof res.task_payload === 'string' ? JSON.parse(res.task_payload) : (res.task_payload || {});
                     return (
-                      <div key={res.id} style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
-                        <div style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 11 }}>
-                          <span style={{ fontFamily: 'var(--font-mono)', color: 'var(--color-text-dim)' }}>[{format(new Date(res.created_at), 'HH:mm:ss')}]</span>
-                          <span className="type-badge">{(res.task_type || 'task').replace('_json', '')}</span>
-                          {isPending ? <Loader2 size={12} style={{ color: 'var(--color-primary)', animation: 'spin 1s linear infinite' }} />
-                            : res.status === 'success' ? <CheckCircle2 size={12} style={{ color: 'var(--color-success)' }} />
-                            : <AlertCircle size={12} style={{ color: 'var(--color-error)' }} />}
+                      <div key={res.id} style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
+                        <div style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 10.5 }}>
+                          <span style={{ fontFamily: 'var(--font-mono)', color: 'var(--color-text-dim)' }}>{format(new Date(res.created_at), 'HH:mm:ss')}</span>
+                          <span className="type-badge" style={{ fontSize: 9.5, padding: '1px 5px' }}>{(res.task_type || 'task').replace('_json', '')}</span>
+                          {isPending ? <Loader2 size={11} style={{ color: 'var(--color-primary)', animation: 'spin 1s linear infinite' }} />
+                            : res.status === 'success' ? <CheckCircle2 size={11} style={{ color: 'var(--color-success)' }} />
+                            : <AlertCircle size={11} style={{ color: 'var(--color-error)' }} />}
                         </div>
-                        <div style={{ paddingLeft: 12, borderLeft: '2px solid var(--color-border)' }}>
-                          <div style={{ fontFamily: 'var(--font-mono)', fontSize: 12, color: 'var(--color-text-header)', marginBottom: 6 }}>
+                        <div style={{ paddingLeft: 10, borderLeft: '1px solid var(--color-border)' }}>
+                          <div style={{ fontFamily: 'var(--font-mono)', fontSize: 11.5, color: 'var(--color-text-header)', marginBottom: isPending ? 0 : 5 }}>
                             <span style={{ color: 'var(--color-primary)', marginRight: 6 }}>$</span>
                             {payload.command || res.task_type}
                           </div>
@@ -585,17 +735,20 @@ const AgentDetailPage = () => {
               </div>
 
               {/* Prompt bar */}
-              <form onSubmit={handleCommand} style={{ padding: 12, borderTop: '1px solid var(--color-border)', background: 'var(--color-surface)', display: 'flex', gap: 8 }}>
-                <div style={{ flex: 1, position: 'relative', display: 'flex', alignItems: 'center' }}>
-                  <span style={{ position: 'absolute', left: 12, color: 'var(--color-primary)', fontFamily: 'var(--font-mono)', fontWeight: 700 }}>$</span>
-                  <input type="text" value={command} onChange={e => setCommand(e.target.value)} onKeyDown={handleKeyDown}
-                    placeholder="Enter command or 'help'..." className="input" style={{ paddingLeft: 28, fontFamily: 'var(--font-mono)' }} disabled={executing} />
-                </div>
-                <button type="submit" disabled={executing || !command.trim()} className="btn btn-primary">
-                  {executing ? <Loader2 size={14} style={{ animation: 'spin 1s linear infinite' }} /> : <Send size={14} />} Send
+              <form onSubmit={handleCommand} style={{ height: 38, flexShrink: 0, padding: '0 10px', borderTop: '1px solid var(--color-border)', background: 'var(--color-surface)', display: 'flex', alignItems: 'center', gap: 8 }}>
+                <span style={{ color: 'var(--color-primary)', fontFamily: 'var(--font-mono)', fontWeight: 700, fontSize: 12 }}>$</span>
+                <input type="text" value={command} onChange={e => setCommand(e.target.value)} onKeyDown={handleKeyDown}
+                  placeholder="Enter command or 'help'..." style={{ flex: 1, background: 'transparent', border: 'none', outline: 'none', color: 'var(--color-text-header)', fontFamily: 'var(--font-mono)', fontSize: 12 }} disabled={executing} />
+                <button type="submit" disabled={executing || !command.trim()} className="btn btn-primary" style={{ padding: '4px 10px', fontSize: 11 }}>
+                  {executing ? <Loader2 size={12} style={{ animation: 'spin 1s linear infinite' }} /> : <Send size={12} />} Run
                 </button>
               </form>
             </div>
+          )}
+
+          {/* ── Live Shell (PTY) Tab ── */}
+          {activeTab === 'pty' && (
+            <LiveTerminal agentId={id} os={agent.os} />
           )}
 
           {/* ── Processes Tab ── */}
@@ -790,14 +943,23 @@ const AgentDetailPage = () => {
       </div>
 
       {/* Floating Toast Notifications */}
-      <div style={{ position: 'fixed', bottom: 20, right: 20, display: 'flex', flexDirection: 'column', gap: 8, zIndex: 99, pointerEvents: 'none' }}>
+      <div style={{ position: 'fixed', bottom: 32, right: 20, display: 'flex', flexDirection: 'column', gap: 8, zIndex: 99, pointerEvents: 'none' }}>
         {toasts.map(toast => (
-          <div key={toast.id} style={{ pointerEvents: 'auto', padding: '10px 16px', borderRadius: 8, background: 'var(--color-surface)', border: '1px solid var(--color-border)', color: toast.type === 'success' ? 'var(--color-success)' : toast.type === 'error' ? 'var(--color-error)' : 'var(--color-text)', fontSize: 12, fontWeight: 600, display: 'flex', alignItems: 'center', gap: 8, boxShadow: '0 4px 16px rgba(0,0,0,0.3)' }}>
-            {toast.type === 'success' ? <CheckCircle2 size={14} /> : toast.type === 'error' ? <AlertCircle size={14} /> : <ActivityIcon size={14} />}
+          <div key={toast.id} style={{ pointerEvents: 'auto', padding: '8px 12px', borderRadius: 4, background: 'var(--color-surface)', border: '1px solid var(--color-border)', color: toast.type === 'success' ? 'var(--color-success)' : toast.type === 'error' ? 'var(--color-error)' : 'var(--color-text)', fontSize: 11.5, fontWeight: 600, display: 'flex', alignItems: 'center', gap: 8, boxShadow: '0 4px 16px rgba(0,0,0,0.3)' }}>
+            {toast.type === 'success' ? <CheckCircle2 size={13} /> : toast.type === 'error' ? <AlertCircle size={13} /> : <ActivityIcon size={13} />}
             <span>{toast.title}</span>
           </div>
         ))}
       </div>
+
+      <ConfirmDialog
+        open={confirmState.open}
+        title={confirmState.title}
+        message={confirmState.message}
+        confirmLabel={confirmState.confirmLabel}
+        onConfirm={confirmState.onConfirm}
+        onCancel={() => setConfirmState((s) => ({ ...s, open: false }))}
+      />
     </div>
   );
 };

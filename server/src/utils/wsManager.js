@@ -1,28 +1,37 @@
 const { WebSocketServer } = require('ws');
 const url = require('url');
+const crypto = require('crypto');
+const { verifyJwtToken } = require('../middleware/auth');
 
 class WebSocketManager {
   constructor() {
-    this.wss = null;
-    this.clients = new Map(); // AgentID -> WebSocket
+    this.agentWss = null;
+    this.operatorWss = null;
+    this.clients = new Map();          // AgentID -> WebSocket
+    this.operatorSessions = new Map(); // SessionID -> { ws, agentId }
   }
 
   initialize(server) {
-    this.wss = new WebSocketServer({ noServer: true });
+    this.agentWss = new WebSocketServer({ noServer: true });
+    this.operatorWss = new WebSocketServer({ noServer: true });
 
     server.on('upgrade', (request, socket, head) => {
       const pathname = url.parse(request.url).pathname;
 
       if (pathname === '/ws/agent') {
-        this.wss.handleUpgrade(request, socket, head, (ws) => {
-          this.wss.emit('connection', ws, request);
+        this.agentWss.handleUpgrade(request, socket, head, (ws) => {
+          this.agentWss.emit('connection', ws, request);
+        });
+      } else if (pathname === '/ws/operator') {
+        this.operatorWss.handleUpgrade(request, socket, head, (ws) => {
+          this.operatorWss.emit('connection', ws, request);
         });
       } else {
         socket.destroy();
       }
     });
 
-    this.wss.on('connection', (ws, request) => {
+    this.agentWss.on('connection', (ws, request) => {
       const query = url.parse(request.url, true).query;
       const agentId = query.id;
       const apiKey = query.key;
@@ -33,30 +42,113 @@ class WebSocketManager {
         return;
       }
 
-      // In a real app, verify the API key against the DB here
-      // For now, we trust the agentId if it matches a known agent
-      
       console.log(`[WS] Agent connected: ${agentId}`);
       this.clients.set(agentId, ws);
+      this.broadcastAgentStatus(agentId, true);
+
+      ws.on('message', (raw) => {
+        try {
+          const msg = JSON.parse(raw.toString());
+          if ((msg.type === 'pty_output' || msg.type === 'pty_exit') && msg.session_id) {
+            const session = this.operatorSessions.get(msg.session_id);
+            if (session && session.ws.readyState === 1) {
+              session.ws.send(JSON.stringify(msg));
+            }
+          }
+        } catch (err) {
+          console.error(`[WS] Invalid message from agent ${agentId}:`, err.message);
+        }
+      });
 
       ws.on('close', () => {
         console.log(`[WS] Agent disconnected: ${agentId}`);
-        this.clients.delete(agentId);
+        if (this.clients.get(agentId) === ws) {
+          this.clients.delete(agentId);
+          this.broadcastAgentStatus(agentId, false);
+        }
       });
 
       ws.on('error', (err) => {
         console.error(`[WS] Error for agent ${agentId}:`, err.message);
-        this.clients.delete(agentId);
+        if (this.clients.get(agentId) === ws) {
+          this.clients.delete(agentId);
+          this.broadcastAgentStatus(agentId, false);
+        }
       });
 
-      // Send initial ping to confirm connection
       ws.send(JSON.stringify({ type: 'ping', timestamp: Date.now() }));
     });
+
+    this.operatorWss.on('connection', (ws, request) => {
+      const query = url.parse(request.url, true).query;
+      const token = query.token;
+      const agentId = query.agentId;
+
+      if (!token || !agentId) {
+        ws.close(1008, 'Token and agentId required');
+        return;
+      }
+
+      try {
+        verifyJwtToken(token);
+      } catch {
+        ws.close(1008, 'Invalid token');
+        return;
+      }
+
+      const sessionId = crypto.randomUUID();
+      this.operatorSessions.set(sessionId, { ws, agentId });
+      console.log(`[WS] Operator PTY session ${sessionId.slice(0, 8)} attached to ${agentId.slice(0, 8)}`);
+
+      ws.send(JSON.stringify({
+        type: 'status',
+        session_id: sessionId,
+        agentOnline: this.isOnline(agentId),
+      }));
+
+      ws.on('message', (raw) => {
+        try {
+          const msg = JSON.parse(raw.toString());
+          if (!['pty_start', 'pty_input', 'pty_resize', 'pty_close'].includes(msg.type)) {
+            return;
+          }
+          const agentWs = this.clients.get(agentId);
+          if (!agentWs || agentWs.readyState !== 1) {
+            ws.send(JSON.stringify({ type: 'pty_error', error: 'Agent WebSocket is offline' }));
+            return;
+          }
+          agentWs.send(JSON.stringify({ ...msg, session_id: sessionId }));
+        } catch (err) {
+          console.error('[WS] Operator message error:', err.message);
+        }
+      });
+
+      ws.on('close', () => {
+        this.operatorSessions.delete(sessionId);
+        const agentWs = this.clients.get(agentId);
+        if (agentWs && agentWs.readyState === 1) {
+          agentWs.send(JSON.stringify({ type: 'pty_close', session_id: sessionId }));
+        }
+      });
+
+      ws.on('error', () => {
+        this.operatorSessions.delete(sessionId);
+      });
+    });
+  }
+
+  broadcastAgentStatus(agentId, agentOnline) {
+    const payload = JSON.stringify({ type: 'status', agentOnline });
+    for (const session of this.operatorSessions.values()) {
+      if (session.agentId === agentId && session.ws.readyState === 1) {
+        session.ws.send(payload);
+      }
+    }
   }
 
   sendTask(agentId, task) {
     const ws = this.clients.get(agentId);
-    if (ws && ws.readyState === 1) { // OPEN
+    if (ws && ws.readyState === 1) {
       ws.send(JSON.stringify({ type: 'task', payload: task }));
       return true;
     }
@@ -64,7 +156,8 @@ class WebSocketManager {
   }
 
   isOnline(agentId) {
-    return this.clients.has(agentId);
+    const ws = this.clients.get(agentId);
+    return !!(ws && ws.readyState === 1);
   }
 }
 

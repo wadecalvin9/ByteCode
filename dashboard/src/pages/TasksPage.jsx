@@ -35,9 +35,17 @@ const TasksPage = () => {
   };
 
   useEffect(() => {
-    fetchTasks();
-    const interval = setInterval(fetchTasks, 5000);
-    return () => clearInterval(interval);
+    let active = true;
+    const load = async () => {
+      try {
+        const data = await tasksApi.listAll();
+        if (active) setTasks(data.tasks || []);
+      } catch (err) { console.error(err); }
+      finally { if (active) setLoading(false); }
+    };
+    load();
+    const interval = setInterval(load, 5000);
+    return () => { active = false; clearInterval(interval); };
   }, []);
 
   const filtered = tasks.filter(t => {

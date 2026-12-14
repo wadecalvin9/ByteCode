@@ -1,6 +1,6 @@
 const express = require('express');
 const router = express.Router();
-const { exec } = require('child_process');
+const { execFile } = require('child_process');
 const path = require('path');
 const fs = require('fs');
 const { v4: uuidv4 } = require('uuid');
@@ -9,7 +9,7 @@ const { verifyToken } = require('../middleware/auth');
 // Directory for generated payloads
 const PAYLOAD_DIR = path.join(__dirname, '../../payloads');
 if (!fs.existsSync(PAYLOAD_DIR)) {
-  fs.mkdirSync(PAYLOAD_DIR);
+  fs.mkdirSync(PAYLOAD_DIR, { recursive: true });
 }
 
 /**
@@ -76,11 +76,11 @@ router.post('/generate', verifyToken, async (req, res) => {
     ldflags += ` -H=windowsgui`;
   }
 
-  const command = `go build -ldflags="${ldflags}" -o "${outputPath}" ./cmd/agent`;
+  const goArgs = ['build', `-ldflags=${ldflags}`, '-o', outputPath, './cmd/agent'];
 
   console.log(`[PAYLOAD] Generating: ${outputName} for ${finalUrls} (GUI: ${showGui})`);
 
-  exec(command, { cwd: agentSourceDir }, (error, stdout, stderr) => {
+  execFile('go', goArgs, { cwd: agentSourceDir }, (error, stdout, stderr) => {
     if (error) {
       console.error(`[PAYLOAD] Build error: ${stderr}`);
       return res.status(500).json({ 
@@ -104,8 +104,8 @@ router.post('/generate', verifyToken, async (req, res) => {
  * Downloads a generated payload
  */
 router.get('/download/:filename', (req, res) => {
-  const { filename } = req.params;
-  const filePath = path.join(PAYLOAD_DIR, filename);
+  const safeFilename = path.basename(req.params.filename);
+  const filePath = path.join(PAYLOAD_DIR, safeFilename);
 
   if (!fs.existsSync(filePath)) {
     return res.status(404).json({ error: 'File not found' });

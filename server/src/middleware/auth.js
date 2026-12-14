@@ -34,4 +34,8 @@ function generateToken(operator) {
   );
 }
 
-module.exports = { verifyToken, generateToken };
+function verifyJwtToken(token) {
+  return jwt.verify(token, JWT_SECRET);
+}
+
+module.exports = { verifyToken, generateToken, verifyJwtToken };
