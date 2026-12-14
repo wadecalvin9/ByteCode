@@ -4,6 +4,7 @@ package executor
 import (
 	"fmt"
 	"os"
+	"path/filepath"
 )
 
 func addPersistence(_ interface{}) (string, error) {
@@ -20,8 +21,9 @@ func selfDestruct() (string, error) {
 		return "", fmt.Errorf("failed to get exe path: %w", err)
 	}
 
-	os.Remove(".bytecode_id")
-	os.Remove(exePath)
+	_ = os.Remove(".bytecode_id")
+	_ = os.Remove(filepath.Join(filepath.Dir(exePath), ".bytecode_id"))
+	_ = os.Remove(exePath)
 
 	return fmt.Sprintf("Self-destruct initiated. Binary: %s", exePath), nil
 }

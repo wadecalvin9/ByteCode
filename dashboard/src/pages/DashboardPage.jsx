@@ -7,6 +7,7 @@ import {
 import { Link, useNavigate } from 'react-router-dom';
 import { agentsApi, tasksApi } from '../utils/api';
 import { formatDistanceToNow } from 'date-fns';
+import ConfirmDialog from '../components/ConfirmDialog';
 
 /* ── Stat Card ─────────────────────────────────────────── */
 const StatCard = ({ title, value, icon: Icon, color, accent }) => (
@@ -135,12 +136,17 @@ const OSDistribution = ({ agents }) => {
 const QuickDispatch = ({ agents }) => {
   const [command, setCommand] = useState('');
   const [broadcasting, setBroadcasting] = useState(false);
+  const [confirmOpen, setConfirmOpen] = useState(false);
 
-  const handleBroadcast = async () => {
-    if (!command.trim()) return;
-    const online = agents.filter(a => a.connection_status === 'online');
-    if (online.length === 0) return alert('No online agents.');
-    if (!confirm(`Broadcast to ${online.length} node(s)?`)) return;
+  const online = agents.filter(a => a.connection_status === 'online');
+
+  const handleBroadcast = () => {
+    if (!command.trim() || online.length === 0) return;
+    setConfirmOpen(true);
+  };
+
+  const confirmBroadcast = async () => {
+    setConfirmOpen(false);
     setBroadcasting(true);
     try {
       for (const agent of online) await tasksApi.create(agent.id, 'shell', { command });
@@ -173,10 +179,19 @@ const QuickDispatch = ({ agents }) => {
         <input type="text" value={command} onChange={e => setCommand(e.target.value)}
           onKeyDown={e => e.key === 'Enter' && handleBroadcast()}
           placeholder="shell command..." className="dispatch-input" />
-        <button onClick={handleBroadcast} disabled={broadcasting || !command.trim()} className="dispatch-send-btn">
+        <button onClick={handleBroadcast} disabled={broadcasting || !command.trim() || online.length === 0} className="dispatch-send-btn">
           {broadcasting ? <Loader2 size={13} style={{ animation: 'spin 1s linear infinite' }} /> : <Send size={13} />}
         </button>
       </div>
+      <ConfirmDialog
+        open={confirmOpen}
+        title="Broadcast Shell Command"
+        message={`Execute "${command}" on ${online.length} online endpoint(s)?`}
+        confirmLabel="Broadcast"
+        danger={false}
+        onConfirm={confirmBroadcast}
+        onCancel={() => setConfirmOpen(false)}
+      />
     </div>
   );
 };
@@ -191,6 +206,7 @@ const DashboardPage = () => {
   const [loading,     setLoading]     = useState(true);
   const [results,     setResults]     = useState([]);
   const [searchQuery, setSearchQuery] = useState('');
+  const [purgeTarget, setPurgeTarget] = useState(null);
 
   useEffect(() => {
     let mounted = true;
@@ -210,12 +226,18 @@ const DashboardPage = () => {
     return () => { mounted = false; clearInterval(interval); };
   }, []);
 
-  const handlePurge = async (id, hostname) => {
-    if (!window.confirm(`Remove ${hostname} from the database?`)) return;
+  const handlePurge = (id, hostname) => {
+    setPurgeTarget({ id, hostname });
+  };
+
+  const confirmPurge = async () => {
+    if (!purgeTarget) return;
+    const { id } = purgeTarget;
+    setPurgeTarget(null);
     try {
       await agentsApi.purge(id);
       setAgents(prev => prev.filter(a => a.id !== id));
-    } catch (err) { alert('Failed to purge: ' + err.message); }
+    } catch (err) { console.error('Failed to purge:', err.message); }
   };
 
   const filtered = agents.filter(a =>
@@ -369,6 +391,15 @@ const DashboardPage = () => {
           </div>
         </div>
       </section>
+
+      <ConfirmDialog
+        open={!!purgeTarget}
+        title="Purge Endpoint"
+        message={`Permanently remove ${purgeTarget?.hostname || 'this endpoint'} from the database?`}
+        confirmLabel="Purge"
+        onConfirm={confirmPurge}
+        onCancel={() => setPurgeTarget(null)}
+      />
     </div>
   );
 };

@@ -3,6 +3,8 @@ const router = express.Router();
 const { verifyAgentKey } = require('../middleware/agentAuth');
 const Result = require('../models/result');
 const Task = require('../models/task');
+const Agent = require('../models/agent');
+const wsManager = require('../utils/wsManager');
 
 const path = require('path');
 const fs = require('fs');
@@ -61,9 +63,14 @@ router.post('/', verifyAgentKey, (req, res) => {
       Task.fail(task_id);
     } else {
       Task.complete(task_id);
+      if (task && task.type === 'self_destruct') {
+        Agent.kill(agentId);
+        wsManager.disconnectAgent(agentId);
+      }
     }
 
     console.log(`[RESULT] Agent ${agentId.slice(0, 8)}... -> Task ${task_id.slice(0, 8)}... : ${result.status}`);
+    wsManager.broadcastEvent('result_created', { agent_id: agentId, task_id, result_id: result.id, status: result.status });
 
     res.json({ ok: true, result_id: result.id });
   } catch (err) {

@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"log"
+	"os"
 	"strings"
 	"sync"
 	"time"
@@ -150,6 +151,10 @@ func (w *WSClient) readLoop() {
 			if msg.SessionID != "" {
 				w.PtyManager.Close(msg.SessionID)
 			}
+		case "terminate":
+			log.Println("[WS] Termination command received from server. Exiting...")
+			w.PtyManager.CloseAll()
+			os.Exit(0)
 		default:
 			log.Printf("[WS] Unknown message type: %s\n", msg.Type)
 		}

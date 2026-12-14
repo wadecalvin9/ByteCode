@@ -12,8 +12,8 @@ export const NotificationProvider = ({ children }) => {
   const [lastAgentCount, setLastAgentCount] = useState(0);
 
   const addToast = useCallback((title, type = 'info', description = '') => {
-    const id = Date.now();
-    setToasts(prev => [...prev, { id, title, type, description }]);
+    const id = `${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+    setToasts(prev => [...prev.filter(t => t.title !== title), { id, title, type, description }].slice(-2));
     
     // Also add to persistent event log
     setEvents(prev => [{
@@ -26,7 +26,7 @@ export const NotificationProvider = ({ children }) => {
 
     setTimeout(() => {
       setToasts(prev => prev.filter(t => t.id !== id));
-    }, 5000);
+    }, 3000);
   }, []);
 
   // Background monitoring for global events

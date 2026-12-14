@@ -62,7 +62,7 @@ class Agent {
     const agents = db.prepare(`
       SELECT *, 
         CASE 
-          WHEN (julianday('now') - julianday(last_seen)) * 86400 < (beacon_interval * 3) 
+          WHEN status = 'active' AND (julianday('now') - julianday(last_seen)) * 86400 < (beacon_interval * 3) 
           THEN 'online' 
           ELSE 'offline' 
         END as connection_status
@@ -80,7 +80,7 @@ class Agent {
     return db.prepare(`
       SELECT *,
         CASE 
-          WHEN (julianday('now') - julianday(last_seen)) * 86400 < (beacon_interval * 3) 
+          WHEN status = 'active' AND (julianday('now') - julianday(last_seen)) * 86400 < (beacon_interval * 3) 
           THEN 'online' 
           ELSE 'offline' 
         END as connection_status

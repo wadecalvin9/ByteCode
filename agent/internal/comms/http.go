@@ -3,6 +3,7 @@ package comms
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -11,6 +12,9 @@ import (
 	"bytecode-agent/internal/config"
 	"bytecode-agent/internal/crypto"
 )
+
+// ErrTerminated indicates the server rejected the agent because it was terminated.
+var ErrTerminated = errors.New("agent terminated by server")
 
 // Client handles all HTTP communication with the control server
 type Client struct {
@@ -170,6 +174,9 @@ func (c *Client) Beacon() (*BeaconResponse, error) {
 	}
 	defer resp.Body.Close()
 
+	if resp.StatusCode == 403 {
+		return nil, ErrTerminated
+	}
 	if resp.StatusCode != 200 {
 		respBody, _ := io.ReadAll(resp.Body)
 		return nil, fmt.Errorf("beacon failed (HTTP %d): %s", resp.StatusCode, string(respBody))

@@ -2,6 +2,7 @@ const { WebSocketServer } = require('ws');
 const url = require('url');
 const crypto = require('crypto');
 const { verifyJwtToken } = require('../middleware/auth');
+const { db } = require('../config/db');
 
 class WebSocketManager {
   constructor() {
@@ -42,9 +43,17 @@ class WebSocketManager {
         return;
       }
 
+      const agent = db.prepare('SELECT id, api_key, status FROM agents WHERE id = ?').get(agentId);
+      if (!agent || agent.api_key !== apiKey || agent.status === 'killed') {
+        console.log(`[WS] Rejected: Invalid credentials or terminated agent (${agentId})`);
+        ws.close(1008, 'Invalid credentials');
+        return;
+      }
+
       console.log(`[WS] Agent connected: ${agentId}`);
       this.clients.set(agentId, ws);
       this.broadcastAgentStatus(agentId, true);
+      this.broadcastEvent('agent_ws', { agentId, online: true });
 
       ws.on('message', (raw) => {
         try {
@@ -65,6 +74,7 @@ class WebSocketManager {
         if (this.clients.get(agentId) === ws) {
           this.clients.delete(agentId);
           this.broadcastAgentStatus(agentId, false);
+          this.broadcastEvent('agent_ws', { agentId, online: false });
         }
       });
 
@@ -73,6 +83,7 @@ class WebSocketManager {
         if (this.clients.get(agentId) === ws) {
           this.clients.delete(agentId);
           this.broadcastAgentStatus(agentId, false);
+          this.broadcastEvent('agent_ws', { agentId, online: false });
         }
       });
 
@@ -82,10 +93,10 @@ class WebSocketManager {
     this.operatorWss.on('connection', (ws, request) => {
       const query = url.parse(request.url, true).query;
       const token = query.token;
-      const agentId = query.agentId;
+      const agentId = query.agentId || null;
 
-      if (!token || !agentId) {
-        ws.close(1008, 'Token and agentId required');
+      if (!token) {
+        ws.close(1008, 'Token required');
         return;
       }
 
@@ -98,15 +109,17 @@ class WebSocketManager {
 
       const sessionId = crypto.randomUUID();
       this.operatorSessions.set(sessionId, { ws, agentId });
-      console.log(`[WS] Operator PTY session ${sessionId.slice(0, 8)} attached to ${agentId.slice(0, 8)}`);
-
-      ws.send(JSON.stringify({
-        type: 'status',
-        session_id: sessionId,
-        agentOnline: this.isOnline(agentId),
-      }));
+      if (agentId) {
+        console.log(`[WS] Operator PTY session ${sessionId.slice(0, 8)} attached to ${agentId.slice(0, 8)}`);
+        ws.send(JSON.stringify({
+          type: 'status',
+          session_id: sessionId,
+          agentOnline: this.isOnline(agentId),
+        }));
+      }
 
       ws.on('message', (raw) => {
+        if (!agentId) return;
         try {
           const msg = JSON.parse(raw.toString());
           if (!['pty_start', 'pty_input', 'pty_resize', 'pty_close'].includes(msg.type)) {
@@ -125,9 +138,11 @@ class WebSocketManager {
 
       ws.on('close', () => {
         this.operatorSessions.delete(sessionId);
-        const agentWs = this.clients.get(agentId);
-        if (agentWs && agentWs.readyState === 1) {
-          agentWs.send(JSON.stringify({ type: 'pty_close', session_id: sessionId }));
+        if (agentId) {
+          const agentWs = this.clients.get(agentId);
+          if (agentWs && agentWs.readyState === 1) {
+            agentWs.send(JSON.stringify({ type: 'pty_close', session_id: sessionId }));
+          }
         }
       });
 
@@ -146,6 +161,15 @@ class WebSocketManager {
     }
   }
 
+  broadcastEvent(event, data = {}) {
+    const payload = JSON.stringify({ type: 'event', event, data, timestamp: Date.now() });
+    for (const session of this.operatorSessions.values()) {
+      if (session.ws.readyState === 1) {
+        session.ws.send(payload);
+      }
+    }
+  }
+
   sendTask(agentId, task) {
     const ws = this.clients.get(agentId);
     if (ws && ws.readyState === 1) {
@@ -153,6 +177,23 @@ class WebSocketManager {
       return true;
     }
     return false;
+  }
+
+  disconnectAgent(agentId) {
+    const ws = this.clients.get(agentId);
+    if (ws) {
+      try {
+        if (ws.readyState === 1) {
+          ws.send(JSON.stringify({ type: 'terminate' }));
+        }
+        ws.close(1000, 'Agent terminated');
+      } catch {
+        // ignore close error
+      }
+      this.clients.delete(agentId);
+      this.broadcastAgentStatus(agentId, false);
+      this.broadcastEvent('agent_ws', { agentId, online: false });
+    }
   }
 
   isOnline(agentId) {

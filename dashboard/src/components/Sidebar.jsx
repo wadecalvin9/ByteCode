@@ -14,12 +14,14 @@ import {
   Copy,
   X,
   Search,
+  PanelLeftClose,
+  PanelLeftOpen,
 } from 'lucide-react';
 import { Link, useNavigate, useLocation } from 'react-router-dom';
 import CommandPalette from './CommandPalette';
-import { agentsApi, tasksApi } from '../utils/api';
+import { agentsApi, tasksApi, API_BASE } from '../utils/api';
 
-const NavItem = ({ icon, label, path, isActive, disabled }) => {
+const NavItem = ({ icon, label, path, isActive, disabled, badge }) => {
   const Icon = icon;
   return (
     <Link
@@ -27,8 +29,11 @@ const NavItem = ({ icon, label, path, isActive, disabled }) => {
       className={`sidebar-icon-btn ${isActive ? 'active' : ''} ${disabled ? 'disabled' : ''}`}
       title={label}
     >
-      <Icon size={15} strokeWidth={isActive ? 2.2 : 1.8} />
+      <Icon size={14} strokeWidth={isActive ? 2.1 : 1.75} />
       <span className="sidebar-icon-label">{label}</span>
+      {badge !== undefined && badge > 0 && (
+        <span className="sidebar-badge">{badge}</span>
+      )}
     </Link>
   );
 };
@@ -38,8 +43,17 @@ const Sidebar = ({ children }) => {
   const location  = useLocation();
   const [isMaximized, setIsMaximized] = React.useState(false);
   const [paletteOpen, setPaletteOpen] = React.useState(false);
+  const [collapsed, setCollapsed] = React.useState(() => localStorage.getItem('bytecode_sidebar_collapsed') === '1');
   const [statusInfo, setStatusInfo] = React.useState({ online: true, activeAgents: 0, totalAgents: 0, pendingTasks: 0 });
   const isElectron = typeof window !== 'undefined' && !!window.electronAPI?.isElectron;
+
+  const toggleCollapsed = React.useCallback(() => {
+    setCollapsed((prev) => {
+      const next = !prev;
+      localStorage.setItem('bytecode_sidebar_collapsed', next ? '1' : '0');
+      return next;
+    });
+  }, []);
 
   React.useEffect(() => {
     if (!isElectron) return;
@@ -51,11 +65,14 @@ const Sidebar = ({ children }) => {
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
         e.preventDefault();
         setPaletteOpen((prev) => !prev);
+      } else if ((e.ctrlKey || e.metaKey) && e.key === '\\') {
+        e.preventDefault();
+        toggleCollapsed();
       }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, []);
+  }, [toggleCollapsed]);
 
   React.useEffect(() => {
     let active = true;
@@ -76,8 +93,30 @@ const Sidebar = ({ children }) => {
       }
     };
     pollStatus();
-    const id = setInterval(pollStatus, 10000);
-    return () => { active = false; clearInterval(id); };
+    const id = setInterval(pollStatus, 15000);
+
+    const token = localStorage.getItem('bytecode_token');
+    let ws = null;
+    if (token) {
+      const wsUrl = API_BASE.startsWith('http')
+        ? `${API_BASE.replace(/^http/, 'ws').replace(/\/api$/, '')}/ws/operator?token=${encodeURIComponent(token)}`
+        : `${window.location.protocol === 'https:' ? 'wss:' : 'ws:'}//${window.location.host}/ws/operator?token=${encodeURIComponent(token)}`;
+      ws = new WebSocket(wsUrl);
+      ws.onmessage = (event) => {
+        try {
+          const msg = JSON.parse(event.data);
+          if (msg.type === 'event') pollStatus();
+        } catch {
+          // ignore
+        }
+      };
+    }
+
+    return () => {
+      active = false;
+      clearInterval(id);
+      if (ws) ws.close();
+    };
   }, []);
 
   const routeTitles = {
@@ -93,11 +132,6 @@ const Sidebar = ({ children }) => {
     p === '/' ? location.pathname === '/' : location.pathname.startsWith(p)
   )?.[1] || 'Console';
 
-  const operatorRaw = localStorage.getItem('bytecode_user');
-  const operator = operatorRaw ? JSON.parse(operatorRaw) : null;
-  const username  = operator?.username || 'operator';
-  const initials  = username.slice(0, 2).toUpperCase();
-
   const handleLogout = () => {
     localStorage.removeItem('bytecode_token');
     localStorage.removeItem('bytecode_user');
@@ -106,9 +140,9 @@ const Sidebar = ({ children }) => {
 
   const topNav = [
     { icon: LayoutDashboard, label: 'Overview',        path: '/'        },
-    { icon: Users,           label: 'Endpoints',       path: '/agents'  },
+    { icon: Users,           label: 'Endpoints',       path: '/agents',  badge: statusInfo.activeAgents },
     { icon: Cpu,             label: 'Payload Builder', path: '/payloads'},
-    { icon: Terminal,        label: 'Task Manager',    path: '/tasks'   },
+    { icon: Terminal,        label: 'Task Manager',    path: '/tasks',   badge: statusInfo.pendingTasks },
     { icon: Globe,           label: 'Network Map',     path: '/network' },
     { icon: Database,        label: 'Data Explorer',   path: '/data'    },
   ];
@@ -171,66 +205,56 @@ const Sidebar = ({ children }) => {
 
       <div className="app-body">
         {/* Sidebar */}
-        <aside className="icon-sidebar">
-          {/* Logo */}
+        <aside className={`icon-sidebar ${collapsed ? 'collapsed' : ''}`}>
+          {/* Sidebar Header */}
           <div className="sidebar-header">
-            <div className="sidebar-logo-icon">
-              <Layers size={12} color="#fff" strokeWidth={2.2} />
-            </div>
-            <div>
-              <div className="sidebar-logo-text">ByteCode</div>
-              <div className="sidebar-logo-sub">Desktop Console</div>
-            </div>
+            <span className="sidebar-header-label">Workspace</span>
+            <button
+              type="button"
+              onClick={toggleCollapsed}
+              className="sidebar-collapse-btn"
+              title={collapsed ? 'Expand sidebar (Ctrl+\\)' : 'Collapse sidebar (Ctrl+\\)'}
+              style={collapsed ? { marginLeft: 0 } : undefined}
+            >
+              {collapsed ? <PanelLeftOpen size={13} /> : <PanelLeftClose size={13} />}
+            </button>
           </div>
 
-        {/* Navigation */}
-        <div className="sidebar-section">
-          <div className="sidebar-section-label">Navigation</div>
-          <nav className="sidebar-nav">
-            {topNav.map((item) => (
-              <NavItem
-                key={item.path}
-                {...item}
-                isActive={
-                  item.path === '/'
-                    ? location.pathname === '/'
-                    : location.pathname.startsWith(item.path)
-                }
-              />
-            ))}
-          </nav>
+          {/* Navigation */}
+          <div className="sidebar-section">
+            <nav className="sidebar-nav">
+              {topNav.map((item) => (
+                <NavItem
+                  key={item.path}
+                  {...item}
+                  isActive={
+                    item.path === '/'
+                      ? location.pathname === '/'
+                      : location.pathname.startsWith(item.path)
+                  }
+                />
+              ))}
+            </nav>
+          </div>
 
-          <div className="sidebar-section-label" style={{ marginTop: 20 }}>System</div>
-          <nav className="sidebar-nav">
+          {/* Bottom Utility Actions */}
+          <div className="sidebar-bottom">
             <NavItem
               icon={Settings}
               label="Settings"
               path="/settings"
               isActive={location.pathname === '/settings'}
             />
-          </nav>
-        </div>
-
-        {/* Operator Footer */}
-        <div className="sidebar-bottom">
-          <div className="sidebar-operator">
-            <div className="sidebar-operator-avatar">{initials}</div>
-            <div style={{ flex: 1, overflow: 'hidden' }}>
-              <div className="sidebar-operator-name">{username}</div>
-              <div className="sidebar-operator-role">Operator</div>
-            </div>
+            <button
+              onClick={handleLogout}
+              className="sidebar-icon-btn logout"
+              title="Sign out"
+            >
+              <LogOut size={14} strokeWidth={1.75} />
+              <span className="sidebar-icon-label">Sign out</span>
+            </button>
           </div>
-          <button
-            onClick={handleLogout}
-            className="sidebar-icon-btn logout"
-            title="Logout"
-            style={{ marginTop: 2 }}
-          >
-            <LogOut size={14} strokeWidth={1.8} />
-            <span className="sidebar-icon-label">Sign out</span>
-          </button>
-        </div>
-      </aside>
+        </aside>
 
         {/* Main Content */}
         <main className="main-panel">

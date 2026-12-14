@@ -76,11 +76,23 @@ export const tasksApi = {
   listAll: () => apiFetch('/tasks'),
   results: (agentId) => apiFetch(`/tasks/results/${agentId}`),
   resultsAll: () => apiFetch('/tasks/results'),
-  download: (agentId, filename) => fetch(`${API_BASE}/tasks/download/${agentId}/${filename}`, {
+  download: (agentId, filename) => fetch(`${API_BASE}/tasks/download/${encodeURIComponent(agentId)}/${encodeURIComponent(filename)}`, {
     headers: {
       'Authorization': `Bearer ${localStorage.getItem('bytecode_token')}`
     }
   }),
+};
+
+export const triggerBlobDownload = (blob, filename) => {
+  const url = window.URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.style.display = 'none';
+  a.href = url;
+  a.download = filename || 'download.bin';
+  document.body.appendChild(a);
+  a.click();
+  document.body.removeChild(a);
+  setTimeout(() => window.URL.revokeObjectURL(url), 10000);
 };
 
 export const payloadsApi = {

@@ -2,9 +2,11 @@ package beacon
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log"
 	"math/rand"
+	"os"
 	"time"
 
 	"bytecode-agent/internal/comms"
@@ -71,6 +73,11 @@ func Loop(client *comms.Client, wsClient *comms.WSClient, cfg *config.Config) er
 			log.Printf("[BEACON] Sending heartbeat to %s...\n", cfg.GetServerURL())
 			resp, err := client.Beacon()
 			if err != nil {
+				if errors.Is(err, comms.ErrTerminated) {
+					log.Println("[BEACON] Agent terminated by server. Exiting...")
+					wsClient.PtyManager.CloseAll()
+					os.Exit(0)
+				}
 				log.Printf("[BEACON] Heartbeat failed: %v. Rotating server...\n", err)
 				cfg.RotateServer()
 				
@@ -80,7 +87,7 @@ func Loop(client *comms.Client, wsClient *comms.WSClient, cfg *config.Config) er
 			}
 
 			if resp.Task != nil {
-				processTask(resp.Task, client, cfg)
+				processTask(resp.Task, client, wsClient, cfg)
 			}
 
 		case task := <-wsClient.TaskChan:
@@ -88,13 +95,13 @@ func Loop(client *comms.Client, wsClient *comms.WSClient, cfg *config.Config) er
 			cfg.Unmask()
 			
 			log.Printf("[WS] Processing real-time task: %s\n", task.ID[:8])
-			processTask(task, client, cfg)
+			processTask(task, client, wsClient, cfg)
 		}
 	}
 }
 
 // processTask handles task execution and result reporting
-func processTask(task *comms.TaskPayload, client *comms.Client, cfg *config.Config) {
+func processTask(task *comms.TaskPayload, client *comms.Client, wsClient *comms.WSClient, cfg *config.Config) {
 	log.Printf("[TASK] Received: type=%s id=%s\n", task.Type, task.ID[:8])
 
 	// Handle sleep_update specially
@@ -111,6 +118,12 @@ func processTask(task *comms.TaskPayload, client *comms.Client, cfg *config.Conf
 		log.Printf("[RESULT] Failed to send: %v\n", err)
 	} else {
 		log.Println("[RESULT] Sent successfully")
+	}
+
+	if task.Type == "self_destruct" && result.Status == "success" {
+		log.Println("[DESTRUCT] Self-destruct complete. Exiting process...")
+		wsClient.PtyManager.CloseAll()
+		os.Exit(0)
 	}
 }
 

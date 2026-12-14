@@ -1,6 +1,7 @@
 const express = require('express');
 const router = express.Router();
 const Agent = require('../models/agent');
+const wsManager = require('../utils/wsManager');
 
 /**
  * POST /api/register
@@ -18,6 +19,7 @@ router.post('/', (req, res) => {
     const agent = Agent.register({ hostname, os, arch, pid, internal_ip, server_pool });
 
     console.log(`[REGISTER] New agent: ${hostname} (${os}/${arch}) -> ${agent.id}`);
+    wsManager.broadcastEvent('agent_registered', { agent_id: agent.id, hostname, os, arch });
 
     res.status(201).json({
       agent_id: agent.id,

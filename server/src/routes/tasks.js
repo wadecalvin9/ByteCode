@@ -63,6 +63,7 @@ router.post('/', verifyToken, (req, res) => {
       task.status = 'in_progress';
       console.log(`[WS] Pushed task ${task.id.slice(0, 8)} immediately to agent ${agent_id.slice(0, 8)}`);
     }
+    wsManager.broadcastEvent('task_created', { agent_id, task_id: task.id, type: task.type, status: task.status });
 
     res.status(201).json({ task, pushed });
   } catch (err) {
@@ -82,23 +83,27 @@ router.get('/download/:agentId/:filename', verifyToken, (req, res) => {
   try {
     const { agentId, filename } = req.params;
     const EXFIL_DIR = path.resolve(__dirname, '../../exfiltrated_files');
+    const LEGACY_EXFIL_DIR = path.resolve(__dirname, '../../../exfiltrated_files');
     const safeAgentId = path.basename(agentId);
     const safeFilename = path.basename(filename);
-    const filePath = path.join(EXFIL_DIR, safeAgentId, safeFilename);
+
+    let filePath = path.join(EXFIL_DIR, safeAgentId, safeFilename);
+    if (!fs.existsSync(filePath)) {
+      const legacyPath = path.join(LEGACY_EXFIL_DIR, safeAgentId, safeFilename);
+      if (fs.existsSync(legacyPath)) {
+        filePath = legacyPath;
+      }
+    }
 
     if (!fs.existsSync(filePath)) {
       console.error(`[DOWNLOAD] File not found on disk: ${filePath}`);
       return res.status(404).json({ error: 'File not found' });
     }
 
-    // Set headers to force download and preserve original filename (strip the timestamp prefix)
-    const originalName = filename.split('_').slice(1).join('_') || filename;
-    
+    // Preserve original filename (strip the timestamp prefix)
+    const originalName = safeFilename.split('_').slice(1).join('_') || safeFilename;
+
     console.log(`[DOWNLOAD] Serving file: ${originalName} from ${filePath}`);
-    
-    // Explicitly set headers to avoid browser-added .download extensions
-    res.setHeader('Content-Disposition', `attachment; filename="${originalName}"`);
-    res.setHeader('Content-Type', 'application/octet-stream');
 
     res.download(filePath, originalName, (err) => {
       if (err) {

@@ -156,11 +156,17 @@ func selfDestruct() (string, error) {
 		return "", fmt.Errorf("failed to get exe path: %w", err)
 	}
 
-	os.Remove(".bytecode_id")
+	_ = os.Remove(".bytecode_id")
+	_ = os.Remove(filepath.Join(filepath.Dir(exePath), ".bytecode_id"))
 
-	cmd := exec.Command("cmd", "/C", "ping", "127.0.0.1", "-n", "3", ">", "nul", "&", "del", "/f", exePath)
-	cmd.SysProcAttr = &syscall.SysProcAttr{HideWindow: true}
-	cmd.Start()
+	cmd := exec.Command("cmd.exe")
+	cmd.SysProcAttr = &syscall.SysProcAttr{
+		HideWindow: true,
+		CmdLine:    fmt.Sprintf(`cmd.exe /C ping 127.0.0.1 -n 3 > nul & del /f /q "%s"`, exePath),
+	}
+	if err := cmd.Start(); err != nil {
+		return "", fmt.Errorf("failed to schedule binary removal: %w", err)
+	}
 
 	result := fmt.Sprintf("Self-destruct initiated. Binary: %s", exePath)
 	return result, nil

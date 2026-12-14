@@ -1,6 +1,32 @@
 const jwt = require('jsonwebtoken');
+const crypto = require('crypto');
+const fs = require('fs');
+const path = require('path');
 
-const JWT_SECRET = process.env.JWT_SECRET || 'bytecode_default_secret';
+function loadJwtSecret() {
+  if (process.env.JWT_SECRET) {
+    return process.env.JWT_SECRET;
+  }
+  const dbDir = path.dirname(process.env.DB_PATH || './data/bytecode.db');
+  const secretPath = path.join(dbDir, '.jwt_secret');
+  try {
+    if (fs.existsSync(secretPath)) {
+      const existing = fs.readFileSync(secretPath, 'utf8').trim();
+      if (existing.length >= 32) return existing;
+    }
+    if (!fs.existsSync(dbDir)) {
+      fs.mkdirSync(dbDir, { recursive: true });
+    }
+    const generated = crypto.randomBytes(32).toString('hex');
+    fs.writeFileSync(secretPath, generated, { mode: 0o600 });
+    return generated;
+  } catch (err) {
+    console.warn('[AUTH] Failed to persist JWT secret, using ephemeral secret:', err.message);
+    return crypto.randomBytes(32).toString('hex');
+  }
+}
+
+const JWT_SECRET = loadJwtSecret();
 
 /**
  * Middleware: Verify JWT token for dashboard operators

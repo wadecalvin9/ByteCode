@@ -113,6 +113,8 @@ router.post('/purge/:id', verifyToken, (req, res) => {
 router.delete('/:id', verifyToken, (req, res) => {
   try {
     Agent.kill(req.params.id);
+    wsManager.disconnectAgent(req.params.id);
+    wsManager.broadcastEvent('agent_killed', { agent_id: req.params.id });
     console.log(`[AGENTS] Agent ${req.params.id.slice(0, 8)}... killed`);
     res.json({ ok: true });
   } catch (err) {

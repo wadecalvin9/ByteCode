@@ -1,23 +1,34 @@
 import React, { useState } from 'react';
-import { payloadsApi, API_BASE } from '../utils/api';
-import { 
-  Download, 
-  Cpu, 
-  Loader2, 
-  CheckCircle, 
-  AlertCircle, 
-  Globe, 
+import { payloadsApi, API_BASE, triggerBlobDownload } from '../utils/api';
+import {
+  Download,
+  Cpu,
+  Loader2,
+  CheckCircle,
+  AlertCircle,
+  Globe,
   Terminal as TerminalIcon,
   Shield,
   Clock,
   Key,
   Wifi,
-  Settings2,
   ChevronDown,
   ChevronUp,
   Activity,
-  User
+  User,
+  Plus,
+  X,
 } from 'lucide-react';
+
+const S = {
+  page: { flex: 1, display: 'flex', flexDirection: 'column', overflow: 'hidden', minHeight: 0, background: 'var(--color-background)' },
+  split: { flex: 1, display: 'flex', overflow: 'hidden', minHeight: 0 },
+  left: { width: 340, flexShrink: 0, borderRight: '1px solid var(--color-border)', background: 'var(--color-surface)', overflowY: 'auto', display: 'flex', flexDirection: 'column' },
+  section: { padding: '12px 14px', borderBottom: '1px solid var(--color-border-muted)', display: 'flex', flexDirection: 'column', gap: 10 },
+  sectionTitle: { fontSize: 10, fontWeight: 600, color: 'var(--color-text-muted)', textTransform: 'uppercase', letterSpacing: '0.06em' },
+  label: { display: 'block', fontSize: 10.5, fontWeight: 500, color: 'var(--color-text-muted)', marginBottom: 4 },
+  right: { flex: 1, display: 'flex', flexDirection: 'column', overflow: 'hidden', minHeight: 0, background: 'var(--color-background)' },
+};
 
 const PayloadPage = () => {
   const [serverUrls, setServerUrls] = useState(() => {
@@ -43,26 +54,22 @@ const PayloadPage = () => {
 
   const startLogSimulation = () => {
     const logs = [
-      "[*] Initializing Go compilation environment...",
-      "[*] Pulling ByteCode agent source v2.5.0...",
-      "[*] Injecting C2 configuration into internal/config/config.go...",
-      `[*] Setting C2_POOL = ${serverUrls.join(',')}`,
-      `[*] Setting BEACON_INTERVAL = ${interval}s`,
-      `[*] Setting JITTER = ${jitter}%`,
-      `[*] Setting AGENT_IDENTITY = ${agentName}`,
-      workHoursEnabled ? `[*] Applying Operating Window: ${workStart}:00 - ${workEnd}:00` : "[*] Operating Window: UNRESTRICTED",
-      "[*] Resolving dependencies...",
-      "[*] Compiling with GOOS=" + platform + " GOARCH=amd64...",
-      "[*] Stripping symbols and optimizing binary...",
-      `[*] Sealing artifact as ${agentName}${platform === 'windows' ? '.exe' : ''}...`,
-      "[+] Build successful. Artifact ready for deployment."
+      '[*] Initializing Go compilation environment...',
+      '[*] Preparing ByteCode agent source...',
+      '[*] Injecting C2 configuration into internal/config/config.go...',
+      `[*] C2_POOL = ${serverUrls.join(',')}`,
+      `[*] BEACON_INTERVAL = ${interval}s (jitter ${jitter}%)`,
+      `[*] AGENT_IDENTITY = ${agentName}`,
+      workHoursEnabled ? `[*] Work Hours = ${workStart}:00 - ${workEnd}:00` : '[*] Work Hours = 24/7',
+      `[*] Target: GOOS=${platform} GOARCH=amd64`,
+      `[*] Output: ${agentName}${platform === 'windows' ? '.exe' : ''}`,
     ];
-    
+
     setCompilationLog([]);
     logs.forEach((log, i) => {
       setTimeout(() => {
-        setCompilationLog(prev => [...prev, log]);
-      }, i * 400);
+        setCompilationLog((prev) => [...prev, log]);
+      }, i * 300);
     });
   };
 
@@ -74,8 +81,6 @@ const PayloadPage = () => {
     startLogSimulation();
 
     try {
-      // Simulate backend delay for log effect
-      await new Promise(r => setTimeout(r, 4500));
       const data = await payloadsApi.generate({
         serverUrls: serverUrls.join(','),
         showGui,
@@ -87,316 +92,300 @@ const PayloadPage = () => {
         workHours: {
           enabled: workHoursEnabled,
           start: workStart,
-          end: workEnd
-        }
+          end: workEnd,
+        },
       });
+      setCompilationLog((prev) => [...prev, `[+] Build succeeded: ${data.filename}`]);
       setResult(data);
     } catch (err) {
+      setCompilationLog((prev) => [...prev, `[!] Build failed: ${err.message}`]);
       setError(err.message);
     } finally {
       setIsGenerating(false);
     }
   };
 
-  const handleDownload = () => {
+  const handleDownload = async () => {
     if (!result) return;
-    // result.downloadUrl is e.g. /api/payloads/download/filename
-    // API_BASE is e.g. http://localhost:3001/api or /api
-    const baseUrl = API_BASE.endsWith('/api') ? API_BASE.slice(0, -4) : '';
-    const downloadUrl = `${baseUrl}${result.downloadUrl}`;
-    window.open(downloadUrl, '_blank');
+    try {
+      const baseUrl = API_BASE.endsWith('/api') ? API_BASE.slice(0, -4) : '';
+      const token = localStorage.getItem('bytecode_token');
+      const res = await fetch(`${baseUrl}${result.downloadUrl}`, {
+        headers: token ? { Authorization: `Bearer ${token}` } : {},
+      });
+      if (!res.ok) throw new Error('Failed to download payload');
+      const blob = await res.blob();
+      triggerBlobDownload(blob, result.filename || 'agent.exe');
+    } catch (err) {
+      setError(err.message);
+    }
   };
 
   return (
-    <div className="flex-1 h-full overflow-y-auto p-8 bg-background scrollbar-thin">
-      <header className="mb-8 flex items-center justify-between">
-        <div>
-          <h1 className="text-3xl font-black text-white tracking-tight uppercase flex items-center gap-3">
-            <Cpu className="w-8 h-8 text-primary" />
-            Artifact Factory
-          </h1>
-          <p className="text-slate-500 text-xs font-bold uppercase tracking-[0.2em] mt-1 ml-1">Generate Hardened Tactical Beacons</p>
+    <div style={S.page}>
+      <div className="topbar">
+        <div style={{ display: 'flex', alignItems: 'center', gap: 8, flex: 1 }}>
+          <Cpu size={14} style={{ color: 'var(--color-primary)' }} />
+          <span style={{ fontSize: 12.5, fontWeight: 600, color: 'var(--color-text-header)' }}>Payload Builder</span>
         </div>
-      </header>
+        {result && (
+          <button type="button" onClick={handleDownload} className="btn btn-primary" style={{ padding: '4px 10px', fontSize: 11 }}>
+            <Download size={12} /> Download {result.filename}
+          </button>
+        )}
+      </div>
 
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-8">
-        {/* Configuration Section */}
-        <div className="lg:col-span-5 flex flex-col gap-6 overflow-y-auto pr-2 scrollbar-thin">
-          <div className="card p-8 border-slate-800/50 bg-surface/10 backdrop-blur-md">
-            <div className="flex items-center gap-3 mb-8">
-              <div className="p-2 bg-primary/10 rounded-xl border border-primary/20 text-primary">
-                <Settings2 className="w-5 h-5" />
-              </div>
-              <span className="text-sm font-bold uppercase tracking-widest text-white">Baseline Config</span>
+      <div style={S.split}>
+        {/* Left Config Form */}
+        <form onSubmit={handleGenerate} style={S.left}>
+          <div style={S.section}>
+            <div style={S.sectionTitle}>Target Platform</div>
+            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 6 }}>
+              {['windows', 'linux'].map((p) => (
+                <button
+                  key={p}
+                  type="button"
+                  onClick={() => setPlatform(p)}
+                  className={platform === p ? 'btn btn-primary' : 'btn btn-secondary'}
+                  style={{ fontSize: 11, textTransform: 'uppercase' }}
+                >
+                  {p} x64
+                </button>
+              ))}
             </div>
 
-            <form onSubmit={handleGenerate} className="space-y-6">
-              <div className="space-y-2">
-                <label className="text-[10px] font-black text-slate-500 uppercase tracking-widest ml-1">Architecture</label>
-                <div className="grid grid-cols-2 gap-3">
-                  {['windows', 'linux'].map(p => (
-                    <button
-                      key={p}
-                      type="button"
-                      onClick={() => setPlatform(p)}
-                      className={`py-3 rounded-xl border text-[10px] font-black uppercase tracking-widest transition-all ${
-                        platform === p ? 'bg-primary border-primary text-black' : 'bg-slate-900/50 border-slate-800 text-slate-500 hover:border-slate-700'
-                      }`}
-                    >
-                      {p} x64
-                    </button>
-                  ))}
-                </div>
+            <div>
+              <label style={S.label}>Binary Name</label>
+              <div style={{ position: 'relative', display: 'flex', alignItems: 'center' }}>
+                <User size={12} style={{ position: 'absolute', left: 9, color: 'var(--color-text-dim)' }} />
+                <input
+                  type="text"
+                  value={agentName}
+                  onChange={(e) => setAgentName(e.target.value)}
+                  className="input"
+                  style={{ paddingLeft: 28, fontFamily: 'var(--font-mono)' }}
+                  placeholder="svchost"
+                />
               </div>
+            </div>
+          </div>
 
-              <div className="space-y-2">
-                <label className="text-[10px] font-black text-slate-500 uppercase tracking-widest ml-1">Agent Identity (Binary Name)</label>
-                <div className="relative group">
-                  <User className="absolute left-4 top-3.5 w-4 h-4 text-slate-600 group-focus-within:text-primary transition-colors" />
+          <div style={S.section}>
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+              <span style={S.sectionTitle}>C2 Endpoints</span>
+              <button
+                type="button"
+                onClick={() => setServerUrls([...serverUrls, ''])}
+                style={{ background: 'none', border: 'none', color: 'var(--color-primary)', fontSize: 10.5, fontWeight: 600, cursor: 'pointer', display: 'flex', alignItems: 'center', gap: 3 }}
+              >
+                <Plus size={11} /> Add
+              </button>
+            </div>
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+              {serverUrls.map((url, idx) => (
+                <div key={idx} style={{ position: 'relative', display: 'flex', alignItems: 'center', gap: 4 }}>
+                  <Globe size={12} style={{ position: 'absolute', left: 9, color: 'var(--color-text-dim)' }} />
                   <input
                     type="text"
-                    value={agentName}
-                    onChange={(e) => setAgentName(e.target.value)}
-                    className="w-full bg-black/20 border border-slate-800/50 rounded-2xl pl-12 pr-4 py-3.5 text-xs text-white outline-none focus:border-primary/50 font-mono transition-all"
-                    placeholder="e.g. svchost"
+                    value={url}
+                    onChange={(e) => {
+                      const next = [...serverUrls];
+                      next[idx] = e.target.value;
+                      setServerUrls(next);
+                    }}
+                    className="input"
+                    style={{ paddingLeft: 28, fontFamily: 'var(--font-mono)', fontSize: 11.5 }}
+                    placeholder="https://c2-node.com"
                   />
-                </div>
-              </div>
-
-              <div className="space-y-4">
-                <div className="flex items-center justify-between ml-1">
-                  <label className="text-[10px] font-black text-slate-500 uppercase tracking-widest">C2 Infrastructure Pool</label>
-                  <button 
-                    type="button"
-                    onClick={() => setServerUrls([...serverUrls, ''])}
-                    className="text-[9px] font-black text-primary uppercase tracking-widest hover:text-white transition-colors"
-                  >
-                    + Add Host
-                  </button>
-                </div>
-                {serverUrls.map((url, idx) => (
-                  <div key={idx} className="relative group animate-in slide-in-from-left-2 duration-200">
-                    <Globe className="absolute left-4 top-3.5 w-4 h-4 text-slate-600 group-focus-within:text-primary transition-colors" />
-                    <input
-                      type="text"
-                      value={url}
-                      onChange={(e) => {
-                        const newUrls = [...serverUrls];
-                        newUrls[idx] = e.target.value;
-                        setServerUrls(newUrls);
-                      }}
-                      className="w-full bg-black/20 border border-slate-800/50 rounded-2xl pl-12 pr-12 py-3.5 text-xs text-white outline-none focus:border-primary/50 font-mono transition-all"
-                      placeholder="https://c2-node.com"
-                    />
-                    {serverUrls.length > 1 && (
-                      <button 
-                        type="button"
-                        onClick={() => setServerUrls(serverUrls.filter((_, i) => i !== idx))}
-                        className="absolute right-4 top-3.5 text-slate-600 hover:text-red-400 transition-colors"
-                      >
-                        <AlertCircle className="w-4 h-4 rotate-45" />
-                      </button>
-                    )}
-                  </div>
-                ))}
-              </div>
-
-              <div className="grid grid-cols-2 gap-6">
-                <div className="space-y-2">
-                  <label className="text-[10px] font-black text-slate-500 uppercase tracking-widest ml-1">Beacon (s)</label>
-                  <input
-                    type="number"
-                    value={interval}
-                    onChange={(e) => setIntervalVal(e.target.value)}
-                    className="w-full bg-black/20 border border-slate-800/50 rounded-2xl px-5 py-3.5 text-xs text-white outline-none focus:border-primary/50 font-mono"
-                  />
-                </div>
-                <div className="space-y-2">
-                  <label className="text-[10px] font-black text-slate-500 uppercase tracking-widest ml-1">Jitter (%)</label>
-                  <input
-                    type="number"
-                    value={jitter}
-                    onChange={(e) => setJitter(e.target.value)}
-                    className="w-full bg-black/20 border border-slate-800/50 rounded-2xl px-5 py-3.5 text-xs text-white outline-none focus:border-primary/50 font-mono"
-                  />
-                </div>
-              </div>
-
-              {/* Advanced Toggle */}
-              <button 
-                type="button"
-                onClick={() => setShowAdvanced(!showAdvanced)}
-                className="w-full py-2 flex items-center justify-center gap-2 text-[10px] font-black text-slate-500 uppercase tracking-[0.2em] hover:text-white transition-colors"
-              >
-                {showAdvanced ? <ChevronUp className="w-3 h-3" /> : <ChevronDown className="w-3 h-3" />}
-                {showAdvanced ? 'Hide Advanced Primitives' : 'Show Advanced Primitives'}
-              </button>
-
-              {showAdvanced && (
-                <div className="space-y-6 pt-2 animate-in fade-in slide-in-from-top-2 duration-300">
-                  <div className="space-y-2">
-                    <label className="text-[10px] font-black text-slate-500 uppercase tracking-widest ml-1">Encryption PSK</label>
-                    <div className="relative group">
-                      <Key className="absolute left-4 top-3.5 w-4 h-4 text-slate-600 group-focus-within:text-sky-400" />
-                      <input
-                        type="text"
-                        value={psk}
-                        onChange={(e) => setPsk(e.target.value)}
-                        className="w-full bg-black/20 border border-slate-800/50 rounded-2xl pl-12 pr-4 py-3.5 text-[10px] text-sky-300 outline-none focus:border-sky-500/50 font-mono"
-                      />
-                    </div>
-                  </div>
-
-                  <div className="space-y-2">
-                    <label className="text-[10px] font-black text-slate-500 uppercase tracking-widest ml-1">Discovery Endpoint</label>
-                    <div className="relative group">
-                      <Wifi className="absolute left-4 top-3.5 w-4 h-4 text-slate-600 group-focus-within:text-emerald-400" />
-                      <input
-                        type="text"
-                        value={discoveryUrl}
-                        onChange={(e) => setDiscoveryUrl(e.target.value)}
-                        className="w-full bg-black/20 border border-slate-800/50 rounded-2xl pl-12 pr-4 py-3.5 text-[10px] text-emerald-300 outline-none focus:border-emerald-500/50 font-mono"
-                        placeholder="https://gist.github.com/..."
-                      />
-                    </div>
-                  </div>
-
-                  <div className="p-5 bg-black/20 rounded-2xl border border-slate-800/50 space-y-4">
-                    <div className="flex items-center justify-between">
-                      <div className="flex items-center gap-3">
-                        <Clock className="w-4 h-4 text-amber-500" />
-                        <span className="text-[10px] font-black uppercase tracking-widest text-white">Work Hours</span>
-                      </div>
-                      <button 
-                        type="button"
-                        onClick={() => setWorkHoursEnabled(!workHoursEnabled)}
-                        className={`w-8 h-4 rounded-full relative transition-colors ${workHoursEnabled ? 'bg-amber-500' : 'bg-slate-800'}`}
-                      >
-                        <div className={`absolute top-1 w-2 h-2 bg-white rounded-full transition-all ${workHoursEnabled ? 'left-5' : 'left-1'}`} />
-                      </button>
-                    </div>
-                    {workHoursEnabled && (
-                      <div className="grid grid-cols-2 gap-4 animate-in slide-in-from-top-2">
-                        <div className="space-y-1">
-                          <span className="text-[9px] font-bold text-slate-500 uppercase">Start (0-23)</span>
-                          <input type="number" value={workStart} onChange={e => setWorkStart(e.target.value)} className="w-full bg-black/40 border border-slate-800 rounded-lg px-3 py-1.5 text-xs text-white" />
-                        </div>
-                        <div className="space-y-1">
-                          <span className="text-[9px] font-bold text-slate-500 uppercase">End (0-23)</span>
-                          <input type="number" value={workEnd} onChange={e => setWorkEnd(e.target.value)} className="w-full bg-black/40 border border-slate-800 rounded-lg px-3 py-1.5 text-xs text-white" />
-                        </div>
-                      </div>
-                    )}
-                  </div>
-                </div>
-              )}
-
-              <div className="p-5 bg-black/20 rounded-2xl border border-slate-800/50 flex items-center justify-between group cursor-pointer hover:border-primary/30 transition-all" onClick={() => setShowGui(!showGui)}>
-                <div className="flex flex-col">
-                  <span className="text-[10px] font-black uppercase tracking-widest text-white">Debug Context</span>
-                  <span className="text-[9px] text-slate-600 font-bold uppercase tracking-tighter">Expose interactive terminal window</span>
-                </div>
-                <div className={`w-10 h-5 rounded-full relative transition-colors ${showGui ? 'bg-primary' : 'bg-slate-800'}`}>
-                  <div className={`absolute top-1 w-3 h-3 bg-white rounded-full transition-all ${showGui ? 'left-6' : 'left-1'}`} />
-                </div>
-              </div>
-
-              <button
-                type="submit"
-                disabled={isGenerating}
-                className="w-full py-4 rounded-2xl bg-primary text-black text-sm font-black uppercase tracking-[0.2em] hover:bg-primary-hover transition-all flex items-center justify-center gap-3 shadow-lg shadow-primary/10 disabled:opacity-50"
-              >
-                {isGenerating ? <Loader2 className="w-5 h-5 animate-spin" /> : <Shield className="w-5 h-5" />}
-                Authorize Build
-              </button>
-            </form>
-          </div>
-        </div>
-
-        {/* Console & Result Section */}
-        <div className="lg:col-span-7 flex flex-col gap-6">
-          <div className="card flex-1 flex flex-col overflow-hidden relative border-slate-800/50 bg-surface/10 backdrop-blur-md">
-            <div className="px-6 py-4 border-b border-slate-800/50 flex items-center justify-between bg-white/5">
-              <div className="flex items-center gap-3">
-                <Activity className="w-4 h-4 text-primary animate-pulse" />
-                <span className="text-[10px] font-black uppercase tracking-[0.2em] text-white">Factory Telemetry</span>
-              </div>
-              <span className="text-[9px] font-mono text-slate-500">CHANNEL_STABLE_V5</span>
-            </div>
-            <div className="flex-1 p-8 font-mono text-[11px] space-y-3 overflow-y-auto scrollbar-thin">
-              {compilationLog.map((line, i) => (
-                <div key={i} className="animate-in fade-in slide-in-from-left-2 duration-300">
-                  <span className="text-slate-600 mr-3 opacity-50">{new Date().toLocaleTimeString()}</span>
-                  <span className={line.startsWith('[+]') ? 'text-emerald-400 font-bold' : line.startsWith('[*]') ? 'text-primary/80' : 'text-slate-400'}>
-                    {line}
-                  </span>
+                  {serverUrls.length > 1 && (
+                    <button
+                      type="button"
+                      onClick={() => setServerUrls(serverUrls.filter((_, i) => i !== idx))}
+                      className="btn btn-secondary"
+                      style={{ padding: '5px 6px' }}
+                      title="Remove"
+                    >
+                      <X size={12} />
+                    </button>
+                  )}
                 </div>
               ))}
-              {!isGenerating && compilationLog.length === 0 && (
-                <div className="h-full flex flex-col items-center justify-center opacity-10 select-none grayscale">
-                  <TerminalIcon className="w-20 h-20 mb-6" />
-                  <p className="text-[11px] uppercase tracking-[0.3em] font-black">Awaiting Authorization...</p>
+            </div>
+
+            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8 }}>
+              <div>
+                <label style={S.label}>Beacon (s)</label>
+                <input
+                  type="number"
+                  value={interval}
+                  onChange={(e) => setIntervalVal(e.target.value)}
+                  className="input"
+                  style={{ fontFamily: 'var(--font-mono)' }}
+                />
+              </div>
+              <div>
+                <label style={S.label}>Jitter (%)</label>
+                <input
+                  type="number"
+                  value={jitter}
+                  onChange={(e) => setJitter(e.target.value)}
+                  className="input"
+                  style={{ fontFamily: 'var(--font-mono)' }}
+                />
+              </div>
+            </div>
+          </div>
+
+          <div style={S.section}>
+            <button
+              type="button"
+              onClick={() => setShowAdvanced(!showAdvanced)}
+              style={{ background: 'none', border: 'none', color: 'var(--color-text-muted)', fontSize: 10.5, fontWeight: 600, cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: 0 }}
+            >
+              <span>ADVANCED OPTIONS</span>
+              {showAdvanced ? <ChevronUp size={13} /> : <ChevronDown size={13} />}
+            </button>
+
+            {showAdvanced && (
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 10, marginTop: 4 }}>
+                <div>
+                  <label style={S.label}>Encryption PSK</label>
+                  <div style={{ position: 'relative', display: 'flex', alignItems: 'center' }}>
+                    <Key size={12} style={{ position: 'absolute', left: 9, color: 'var(--color-text-dim)' }} />
+                    <input
+                      type="text"
+                      value={psk}
+                      onChange={(e) => setPsk(e.target.value)}
+                      className="input"
+                      style={{ paddingLeft: 28, fontFamily: 'var(--font-mono)', fontSize: 11 }}
+                    />
+                  </div>
                 </div>
+
+                <div>
+                  <label style={S.label}>Discovery URL</label>
+                  <div style={{ position: 'relative', display: 'flex', alignItems: 'center' }}>
+                    <Wifi size={12} style={{ position: 'absolute', left: 9, color: 'var(--color-text-dim)' }} />
+                    <input
+                      type="text"
+                      value={discoveryUrl}
+                      onChange={(e) => setDiscoveryUrl(e.target.value)}
+                      className="input"
+                      style={{ paddingLeft: 28, fontFamily: 'var(--font-mono)', fontSize: 11 }}
+                      placeholder="https://gist.github.com/..."
+                    />
+                  </div>
+                </div>
+
+                <div style={{ padding: '8px 10px', borderRadius: 4, background: 'var(--color-surface-raised)', border: '1px solid var(--color-border-muted)', display: 'flex', flexDirection: 'column', gap: 8 }}>
+                  <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+                    <span style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 11, fontWeight: 600, color: 'var(--color-text)' }}>
+                      <Clock size={12} style={{ color: 'var(--color-warning)' }} /> Work Hours
+                    </span>
+                    <input
+                      type="checkbox"
+                      checked={workHoursEnabled}
+                      onChange={(e) => setWorkHoursEnabled(e.target.checked)}
+                    />
+                  </div>
+                  {workHoursEnabled && (
+                    <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8 }}>
+                      <div>
+                        <label style={S.label}>Start (0-23)</label>
+                        <input type="number" value={workStart} onChange={(e) => setWorkStart(e.target.value)} className="input" />
+                      </div>
+                      <div>
+                        <label style={S.label}>End (0-23)</label>
+                        <input type="number" value={workEnd} onChange={(e) => setWorkEnd(e.target.value)} className="input" />
+                      </div>
+                    </div>
+                  )}
+                </div>
+              </div>
+            )}
+
+            <label style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '7px 10px', borderRadius: 4, background: 'var(--color-surface-raised)', border: '1px solid var(--color-border-muted)', cursor: 'pointer' }}>
+              <span style={{ fontSize: 11, fontWeight: 500, color: 'var(--color-text)' }}>Debug Console Window</span>
+              <input type="checkbox" checked={showGui} onChange={(e) => setShowGui(e.target.checked)} />
+            </label>
+          </div>
+
+          <div style={{ padding: '12px 14px' }}>
+            <button type="submit" disabled={isGenerating} className="btn btn-primary" style={{ width: '100%', padding: '7px 12px', opacity: isGenerating ? 0.6 : 1 }}>
+              {isGenerating ? <Loader2 size={13} style={{ animation: 'spin 1s linear infinite' }} /> : <Shield size={13} />}
+              {isGenerating ? 'Building Artifact...' : 'Build Payload'}
+            </button>
+          </div>
+        </form>
+
+        {/* Right Build Output & Manifest */}
+        <div style={S.right}>
+          <div style={{ height: 32, flexShrink: 0, display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '0 14px', borderBottom: '1px solid var(--color-border)', background: 'var(--color-surface)' }}>
+            <span style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 11, fontWeight: 600, color: 'var(--color-text-header)' }}>
+              <Activity size={12} style={{ color: 'var(--color-primary)' }} /> Build Output
+            </span>
+            <span style={{ fontSize: 10.5, fontFamily: 'var(--font-mono)', color: 'var(--color-text-dim)' }}>GOOS={platform} GOARCH=amd64</span>
+          </div>
+
+          <div className="scroll-area" style={{ flex: 1, padding: 14, display: 'flex', flexDirection: 'column', gap: 12 }}>
+            <div style={{ background: 'var(--color-surface)', border: '1px solid var(--color-border)', borderRadius: 4, padding: 12, minHeight: 180, fontFamily: 'var(--font-mono)', fontSize: 11.5, lineHeight: 1.55 }}>
+              {compilationLog.length === 0 ? (
+                <div style={{ color: 'var(--color-text-dim)', display: 'flex', alignItems: 'center', gap: 8 }}>
+                  <TerminalIcon size={13} />
+                  <span>Configure target options and click &quot;Build Payload&quot; to compile.</span>
+                </div>
+              ) : (
+                compilationLog.map((line, i) => (
+                  <div key={i} style={{ color: line.startsWith('[+]') ? 'var(--color-success)' : line.startsWith('[!]') ? 'var(--color-error)' : 'var(--color-text)' }}>
+                    {line}
+                  </div>
+                ))
               )}
-              {isGenerating && <div className="w-1.5 h-5 bg-primary animate-pulse inline-block ml-1 align-middle" />}
             </div>
-          </div>
 
-          <div className="card p-8 border-slate-800/50 bg-surface/10 backdrop-blur-sm">
-            <div className="flex items-center gap-3 mb-6">
-              <span className="text-[10px] font-black uppercase tracking-[0.2em] text-slate-500">Artifact Manifest</span>
-            </div>
-            <pre className="text-[11px] font-mono text-primary/70 bg-black/40 p-6 rounded-2xl border border-primary/10 overflow-x-auto scrollbar-thin">
-{JSON.stringify({
-  identity: agentName,
-  architecture: platform,
-  c2_pool: serverUrls,
-  beacon_window: `${interval}s [Jitter: ${jitter}%]`,
-  encryption: "AES-256-GCM [RSA-4096 Keys]",
-  stealth_mode: showGui ? "DEBUG" : "STARK",
-  work_hours: workHoursEnabled ? `${workStart}:00-${workEnd}:00` : "24/7",
-  discovery: discoveryUrl || "STATIC",
-  version: "1.5.0-STABLE"
-}, null, 2)}
-            </pre>
-          </div>
-
-          {result && (
-            <div className="card p-8 border-emerald-500/30 bg-emerald-500/5 animate-in zoom-in duration-500">
-              <div className="flex items-center justify-between gap-8">
-                <div className="flex items-center gap-5">
-                  <div className="p-4 bg-emerald-500/20 rounded-3xl border border-emerald-500/30 text-emerald-400">
-                    <CheckCircle className="w-8 h-8" />
-                  </div>
+            {result && (
+              <div style={{ padding: '10px 12px', borderRadius: 4, border: '1px solid rgba(16,185,129,0.3)', background: 'rgba(16,185,129,0.06)', display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12 }}>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+                  <CheckCircle size={16} style={{ color: 'var(--color-success)' }} />
                   <div>
-                    <h3 className="text-xl font-black text-white uppercase tracking-tight">Artifact Sealed</h3>
-                    <p className="text-sm font-mono text-emerald-500/70 mt-1">{result.filename}</p>
+                    <div style={{ fontSize: 12, fontWeight: 600, color: 'var(--color-text-header)' }}>Artifact Ready</div>
+                    <div style={{ fontSize: 11, fontFamily: 'var(--font-mono)', color: 'var(--color-success)' }}>{result.filename}</div>
                   </div>
                 </div>
-                <button
-                  onClick={handleDownload}
-                  className="px-10 py-4 rounded-2xl bg-emerald-500 text-black text-xs font-black uppercase tracking-[0.2em] hover:bg-emerald-400 transition-all flex items-center gap-4 shadow-xl shadow-emerald-500/20"
-                >
-                  <Download className="w-5 h-5" />
-                  Extract Payload
+                <button type="button" onClick={handleDownload} className="btn btn-primary">
+                  <Download size={12} /> Download
                 </button>
               </div>
-            </div>
-          )}
+            )}
 
-          {error && (
-            <div className="card p-8 border-red-500/30 bg-red-500/5 animate-in slide-in-from-bottom-4 duration-500">
-              <div className="flex items-center gap-5">
-                <div className="p-4 bg-red-500/20 rounded-3xl border border-red-500/30 text-red-400">
-                  <AlertCircle className="w-8 h-8" />
-                </div>
+            {error && (
+              <div style={{ padding: '10px 12px', borderRadius: 4, border: '1px solid rgba(239,68,68,0.3)', background: 'rgba(239,68,68,0.06)', display: 'flex', alignItems: 'center', gap: 10 }}>
+                <AlertCircle size={16} style={{ color: 'var(--color-error)' }} />
                 <div>
-                  <h3 className="text-xl font-black text-white uppercase tracking-tight">Build Violation</h3>
-                  <p className="text-sm font-bold text-red-500/70 uppercase tracking-widest mt-1">{error}</p>
+                  <div style={{ fontSize: 12, fontWeight: 600, color: 'var(--color-error)' }}>Build Failed</div>
+                  <div style={{ fontSize: 11, color: 'var(--color-text-muted)' }}>{error}</div>
                 </div>
               </div>
+            )}
+
+            <div style={{ background: 'var(--color-surface)', border: '1px solid var(--color-border)', borderRadius: 4, overflow: 'hidden' }}>
+              <div style={{ padding: '6px 10px', borderBottom: '1px solid var(--color-border-muted)', fontSize: 10, fontWeight: 600, color: 'var(--color-text-muted)', textTransform: 'uppercase', letterSpacing: '0.06em' }}>
+                Artifact Manifest
+              </div>
+              <pre style={{ margin: 0, padding: 10, fontSize: 11, fontFamily: 'var(--font-mono)', color: 'var(--color-text)', overflowX: 'auto' }}>
+                {JSON.stringify({
+                  identity: agentName,
+                  architecture: `${platform}/amd64`,
+                  c2_pool: serverUrls,
+                  beacon: `${interval}s (${jitter}% jitter)`,
+                  encryption: 'AES-256-GCM',
+                  mode: showGui ? 'DEBUG' : 'STEALTH',
+                  work_hours: workHoursEnabled ? `${workStart}:00-${workEnd}:00` : '24/7',
+                  discovery: discoveryUrl || 'STATIC',
+                }, null, 2)}
+              </pre>
             </div>
-          )}
+          </div>
         </div>
       </div>
     </div>

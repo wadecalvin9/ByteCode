@@ -103,7 +103,7 @@ router.post('/generate', verifyToken, async (req, res) => {
  * GET /api/payloads/download/:filename
  * Downloads a generated payload
  */
-router.get('/download/:filename', (req, res) => {
+router.get('/download/:filename', verifyToken, (req, res) => {
   const safeFilename = path.basename(req.params.filename);
   const filePath = path.join(PAYLOAD_DIR, safeFilename);
 

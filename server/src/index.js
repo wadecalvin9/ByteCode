@@ -52,7 +52,7 @@ app.get('/api/health', (req, res) => {
 // Locate dashboard/dist relative to this file
 const distPath = path.join(__dirname, '../../dashboard/dist');
 app.use(express.static(distPath));
-app.use('/exfiltrated', (req, res, next) => {
+app.use('/exfiltrated', require('./middleware/auth').verifyToken, (req, res, next) => {
   console.log(`[DOWNLOAD] Request for exfiltrated file: ${req.url}`);
   next();
 }, express.static(path.join(__dirname, '../exfiltrated_files')));

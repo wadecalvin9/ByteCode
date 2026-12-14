@@ -12,12 +12,39 @@ import {
   FileText,
   AlertCircle
 } from 'lucide-react';
-import { tasksApi } from '../utils/api';
+import { tasksApi, triggerBlobDownload } from '../utils/api';
 import { formatDistanceToNow } from 'date-fns';
 import { Link } from 'react-router-dom';
 
 const ResultRow = ({ result }) => {
   const [expanded, setExpanded] = useState(false);
+  const [downloadError, setDownloadError] = useState(null);
+
+  const handleHeaderDownload = async (e) => {
+    e.stopPropagation();
+    setDownloadError(null);
+    const output = result.output || '';
+    if (output.startsWith('FILE_EXFILTRATED:')) {
+      const fullPath = output.replace('FILE_EXFILTRATED:', '');
+      const fileBasename = fullPath.split(/[\\/]/).pop();
+      const filename = fileBasename.split('_').slice(1).join('_') || fileBasename;
+      try {
+        const response = await tasksApi.download(result.agent_id, fileBasename);
+        if (!response.ok) {
+          const errorData = await response.json().catch(() => ({}));
+          throw new Error(errorData.error || `Server returned ${response.status}`);
+        }
+        const blob = await response.blob();
+        triggerBlobDownload(new Blob([blob], { type: 'application/octet-stream' }), filename);
+      } catch (err) {
+        console.error('Download error:', err);
+        setDownloadError(err.message);
+      }
+      return;
+    }
+    const ext = result.task_type?.includes('json') ? 'json' : 'txt';
+    triggerBlobDownload(new Blob([output], { type: 'text/plain;charset=utf-8' }), `${result.task_type || 'output'}_${result.id.slice(0, 8)}.${ext}`);
+  };
 
   const renderContent = () => {
     const output = result.output;
@@ -29,19 +56,17 @@ const ResultRow = ({ result }) => {
       const filename = fileBasename.split('_').slice(1).join('_') || fileBasename;
       
       return (
-        <div className="p-6 m-4 rounded-2xl bg-primary/10 border border-primary/20 flex items-center justify-between group shadow-xl">
-          <div className="flex items-center gap-5">
-            <div className="p-4 bg-primary/20 rounded-2xl text-primary group-hover:rotate-12 transition-transform">
-              <Download className="w-8 h-8" />
-            </div>
-            <div>
-              <div className="text-xs font-black text-primary uppercase tracking-wider mb-1 opacity-70">File Resource</div>
-              <div className="text-base font-bold text-white">{filename}</div>
-              <div className="text-[10px] text-slate-500 font-mono mt-1">{fullPath}</div>
+        <div style={{ padding: '8px 10px', borderRadius: 4, background: 'var(--color-surface-raised)', border: '1px solid var(--color-border)', display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12 }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 10, minWidth: 0 }}>
+            <Download size={14} style={{ color: 'var(--color-primary)', flexShrink: 0 }} />
+            <div style={{ minWidth: 0 }}>
+              <div style={{ fontSize: 12, fontWeight: 600, color: 'var(--color-text-header)' }}>{filename}</div>
+              <div style={{ fontSize: 10.5, fontFamily: 'var(--font-mono)', color: 'var(--color-text-muted)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{fullPath}</div>
             </div>
           </div>
-          <button 
+          <button
             onClick={async () => {
+              setDownloadError(null);
               try {
                 const response = await tasksApi.download(result.agent_id, fileBasename);
                 if (!response.ok) {
@@ -49,23 +74,15 @@ const ResultRow = ({ result }) => {
                   throw new Error(errorData.error || `Server returned ${response.status}`);
                 }
                 const blob = await response.blob();
-                const typedBlob = new Blob([blob], { type: 'application/octet-stream' });
-                const url = window.URL.createObjectURL(typedBlob);
-                const a = document.createElement('a');
-                a.href = url;
-                a.download = filename;
-                document.body.appendChild(a);
-                a.click();
-                window.URL.revokeObjectURL(url);
-                document.body.removeChild(a);
+                triggerBlobDownload(new Blob([blob], { type: 'application/octet-stream' }), filename);
               } catch (err) {
                 console.error('Download error:', err);
-                alert(`Download failed: ${err.message}`);
+                setDownloadError(err.message);
               }
             }}
-            className="px-8 py-3 rounded-xl bg-primary text-white text-[11px] font-black uppercase tracking-[0.2em] hover:bg-primary-hover transition-all shadow-lg shadow-primary/30 flex items-center gap-3"
+            className="btn btn-primary"
           >
-            <Download className="w-4 h-4" /> Download File
+            <Download size={12} /> Download
           </button>
         </div>
       );
@@ -81,32 +98,21 @@ const ResultRow = ({ result }) => {
       const filename = targetPath.split(/[\\/]/).pop() || 'file.bin';
 
       return (
-        <div className="p-6 m-4 rounded-2xl bg-primary/10 border border-primary/20 flex items-center justify-between group shadow-xl">
-          <div className="flex items-center gap-5">
-            <div className="p-4 bg-primary/20 rounded-2xl text-primary group-hover:rotate-12 transition-transform">
-              <Download className="w-8 h-8" />
-            </div>
-            <div>
-              <div className="text-xs font-black text-primary uppercase tracking-wider mb-1 opacity-70">File Resource</div>
-              <div className="text-base font-bold text-white">{filename}</div>
-              <div className="text-[10px] text-slate-500 font-mono mt-1">{targetPath}</div>
+        <div style={{ padding: '8px 10px', borderRadius: 4, background: 'var(--color-surface-raised)', border: '1px solid var(--color-border)', display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12 }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 10, minWidth: 0 }}>
+            <Download size={14} style={{ color: 'var(--color-primary)', flexShrink: 0 }} />
+            <div style={{ minWidth: 0 }}>
+              <div style={{ fontSize: 12, fontWeight: 600, color: 'var(--color-text-header)' }}>{filename}</div>
+              <div style={{ fontSize: 10.5, fontFamily: 'var(--font-mono)', color: 'var(--color-text-muted)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{targetPath}</div>
             </div>
           </div>
-          <button 
+          <button
             onClick={() => {
-              const blob = new Blob([output], { type: 'application/octet-stream' });
-              const url = window.URL.createObjectURL(blob);
-              const a = document.createElement('a');
-              a.href = url;
-              a.download = filename;
-              document.body.appendChild(a);
-              a.click();
-              window.URL.revokeObjectURL(url);
-              document.body.removeChild(a);
+              triggerBlobDownload(new Blob([output], { type: 'application/octet-stream' }), filename);
             }}
-            className="px-8 py-3 rounded-xl bg-primary text-white text-[11px] font-black uppercase tracking-[0.2em] hover:bg-primary-hover transition-all shadow-lg shadow-primary/30 flex items-center gap-3"
+            className="btn btn-primary"
           >
-            <Download className="w-4 h-4" /> Download File
+            <Download size={12} /> Download
           </button>
         </div>
       );
@@ -182,11 +188,21 @@ const ResultRow = ({ result }) => {
             <div className="output-header">
               <FileText className="w-3.5 h-3.5" />
               <span>Standard Output</span>
-              <button className="ml-auto text-xs text-slate-400 hover:text-white flex items-center gap-1">
+              <button
+                type="button"
+                onClick={handleHeaderDownload}
+                className="ml-auto text-xs text-slate-400 hover:text-white flex items-center gap-1"
+                style={{ background: 'none', border: 'none', cursor: 'pointer' }}
+              >
                 <Download className="w-3 h-3" /> Download
               </button>
             </div>
             {renderContent()}
+            {downloadError && (
+              <div style={{ marginTop: 8, padding: '6px 10px', borderRadius: 4, background: 'rgba(239,68,68,0.08)', border: '1px solid rgba(239,68,68,0.2)', color: 'var(--color-error)', fontSize: 11 }}>
+                Download failed: {downloadError}
+              </div>
+            )}
             {result.error && (
               <div className="result-error mt-4">
                 <div className="output-header text-red-400">

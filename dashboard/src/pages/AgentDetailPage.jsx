@@ -29,10 +29,11 @@ import {
   Search,
   Database
 } from 'lucide-react';
-import { agentsApi, tasksApi } from '../utils/api';
+import { agentsApi, tasksApi, API_BASE, triggerBlobDownload } from '../utils/api';
 import { format, formatDistanceToNow } from 'date-fns';
 import ConfirmDialog from '../components/ConfirmDialog';
-import LiveTerminal from '../components/LiveTerminal';
+
+const LiveTerminal = React.lazy(() => import('../components/LiveTerminal'));
 
 const CollapsibleJson = ({ raw, parsed, resultId, onOpenTab, tabLabel }) => {
   const formatted = useMemo(() => JSON.stringify(parsed, null, 2), [parsed]);
@@ -65,10 +66,7 @@ const CollapsibleJson = ({ raw, parsed, resultId, onOpenTab, tabLabel }) => {
             </button>
           )}
           <button type="button" onClick={() => {
-            const blob = new Blob([raw], { type: 'application/json' });
-            const url = URL.createObjectURL(blob);
-            const a = document.createElement('a'); a.href = url; a.download = `result_${resultId}.json`; a.click();
-            URL.revokeObjectURL(url);
+            triggerBlobDownload(new Blob([raw], { type: 'application/json' }), `result_${resultId}.json`);
           }} style={{ background: 'none', border: 'none', color: 'var(--color-text-muted)', fontSize: 10.5, cursor: 'pointer', fontWeight: 600 }}>Export</button>
         </div>
       </div>
@@ -98,6 +96,8 @@ const AgentDetailPage = () => {
   const [pendingTasks, setPendingTasks] = useState([]);
   const [autoScroll, setAutoScroll] = useState(true);
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
+  const [inspectorWidth, setInspectorWidth] = useState(() => Number(localStorage.getItem('bytecode_inspector_width')) || 224);
+  const [resizingInspector, setResizingInspector] = useState(false);
   const [isMonitoring] = useState(false);
   const [consoleFilter, setConsoleFilter] = useState('');
   const [confirmState, setConfirmState] = useState({ open: false, title: '', message: '', confirmLabel: 'Confirm', onConfirm: null });
@@ -109,11 +109,11 @@ const AgentDetailPage = () => {
   const resultEndRef = useRef(null);
 
   const addToast = useCallback((title, type = 'info') => {
-    const id = Date.now();
-    setToasts(prev => [...prev, { id, title, type }]);
+    const toastId = `${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+    setToasts(prev => [...prev.filter(t => t.title !== title), { id: toastId, title, type }].slice(-2));
     setTimeout(() => {
-      setToasts(prev => prev.filter(t => t.id !== id));
-    }, 4000);
+      setToasts(prev => prev.filter(t => t.id !== toastId));
+    }, 2400);
   }, []);
 
   const fetchDetails = useCallback(async () => {
@@ -130,11 +130,10 @@ const AgentDetailPage = () => {
         
         completed.forEach(task => {
           const result = results.find(r => String(r.task_id) === String(task.id));
-          const typeStr = (task.task_type || '').replace('_json', '');
-          addToast(
-            `Task ${typeStr || 'action'} ${result?.status === 'success' ? 'completed' : 'failed'}`, 
-            result?.status === 'success' ? 'success' : 'error'
-          );
+          if (result && result.status !== 'success') {
+            const typeStr = (task.task_type || '').replace('_json', '');
+            addToast(`Task ${typeStr || 'action'} failed`, 'error');
+          }
         });
 
         return prev.filter(pt => {
@@ -165,7 +164,6 @@ const AgentDetailPage = () => {
       const result = await tasksApi.create(id, targetType, payload);
       const taskObj = result.task || result;
       const pushed = result.pushed;
-      if (pushed) addToast(`Real-time dispatch: ${targetType.replace('_json', '')}`, 'success');
 
       setPendingTasks(prev => [...prev, {
         id: taskObj.id,
@@ -200,6 +198,43 @@ const AgentDetailPage = () => {
       lastResultsLength.current = newLength;
     }
   }, [data?.results, pendingTasks.length, autoScroll, activeTab]);
+
+  useEffect(() => {
+    const token = localStorage.getItem('bytecode_token');
+    if (!token) return;
+    const wsUrl = API_BASE.startsWith('http')
+      ? `${API_BASE.replace(/^http/, 'ws').replace(/\/api$/, '')}/ws/operator?token=${encodeURIComponent(token)}`
+      : `${window.location.protocol === 'https:' ? 'wss:' : 'ws:'}//${window.location.host}/ws/operator?token=${encodeURIComponent(token)}`;
+    const ws = new WebSocket(wsUrl);
+    ws.onmessage = (event) => {
+      try {
+        const msg = JSON.parse(event.data);
+        if (msg.type === 'event' && (msg.data?.agent_id === id || msg.data?.agentId === id)) {
+          fetchDetails();
+        }
+      } catch {
+        // ignore
+      }
+    };
+    return () => ws.close();
+  }, [id, fetchDetails]);
+
+  useEffect(() => {
+    if (!resizingInspector) return;
+    const onMove = (e) => {
+      const containerLeft = document.querySelector('.main-panel')?.getBoundingClientRect().left || 0;
+      const next = Math.min(380, Math.max(180, Math.round(e.clientX - containerLeft)));
+      setInspectorWidth(next);
+      localStorage.setItem('bytecode_inspector_width', String(next));
+    };
+    const onUp = () => setResizingInspector(false);
+    window.addEventListener('mousemove', onMove);
+    window.addEventListener('mouseup', onUp);
+    return () => {
+      window.removeEventListener('mousemove', onMove);
+      window.removeEventListener('mouseup', onUp);
+    };
+  }, [resizingInspector]);
 
   useEffect(() => {
     const tabOrder = ['console', 'pty', 'processes', 'network', 'files', 'bof'];
@@ -312,7 +347,6 @@ const AgentDetailPage = () => {
       setCommandHistory(prev => [command, ...prev].slice(0, 50));
       setHistoryIndex(-1);
       setCommand('');
-      addToast(`Task dispatched: ${taskType}`, 'success');
       fetchDetails();
     } catch (err) {
       console.error(err);
@@ -369,9 +403,7 @@ const AgentDetailPage = () => {
               const response = await tasksApi.download(id, fileBasename);
               if (!response.ok) throw new Error('Download failed');
               const blob = await response.blob();
-              const url = window.URL.createObjectURL(blob);
-              const a = document.createElement('a'); a.href = url; a.download = filename;
-              document.body.appendChild(a); a.click(); window.URL.revokeObjectURL(url); document.body.removeChild(a);
+              triggerBlobDownload(blob, filename);
             } catch (err) { addToast(err.message, 'error'); }
           }} className="btn btn-primary" style={{ fontSize: 11 }}>Download File</button>
         </div>
@@ -398,10 +430,7 @@ const AgentDetailPage = () => {
             </div>
           </div>
           <button onClick={() => {
-            const blob = new Blob([res.output], { type: 'application/octet-stream' });
-            const url = window.URL.createObjectURL(blob);
-            const a = document.createElement('a'); a.href = url; a.download = filename;
-            document.body.appendChild(a); a.click(); window.URL.revokeObjectURL(url); document.body.removeChild(a);
+            triggerBlobDownload(new Blob([res.output], { type: 'application/octet-stream' }), filename);
           }} className="btn btn-primary" style={{ fontSize: 11 }}>Download File</button>
         </div>
       );
@@ -527,7 +556,8 @@ const AgentDetailPage = () => {
       <div style={{ flex: 1, display: 'flex', overflow: 'hidden', minHeight: 0 }}>
         {/* Left Inspector */}
         {!sidebarCollapsed && (
-          <div style={{ width: 224, flexShrink: 0, borderRight: '1px solid var(--color-border)', background: 'var(--color-surface)', overflowY: 'auto', display: 'flex', flexDirection: 'column' }}>
+          <>
+            <div style={{ width: inspectorWidth, flexShrink: 0, background: 'var(--color-surface)', overflowY: 'auto', display: 'flex', flexDirection: 'column' }}>
             {/* Specs */}
             <div style={{ padding: '10px 12px', borderBottom: '1px solid var(--color-border-muted)' }}>
               <div style={{ fontSize: 10, fontWeight: 600, color: 'var(--color-text-muted)', textTransform: 'uppercase', letterSpacing: '0.06em', marginBottom: 6 }}>Endpoint</div>
@@ -612,6 +642,12 @@ const AgentDetailPage = () => {
               />
             </div>
           </div>
+            <div
+              className={`split-resizer ${resizingInspector ? 'dragging' : ''}`}
+              onMouseDown={() => setResizingInspector(true)}
+              title="Drag to resize inspector"
+            />
+          </>
         )}
 
         {/* Center Panel */}
@@ -748,7 +784,9 @@ const AgentDetailPage = () => {
 
           {/* ── Live Shell (PTY) Tab ── */}
           {activeTab === 'pty' && (
-            <LiveTerminal agentId={id} os={agent.os} />
+            <React.Suspense fallback={<div className="dash-loading" style={{ flex: 1 }}><Loader2 size={20} style={{ color: 'var(--color-primary)', animation: 'spin 1s linear infinite' }} /><p>Loading terminal...</p></div>}>
+              <LiveTerminal agentId={id} os={agent.os} />
+            </React.Suspense>
           )}
 
           {/* ── Processes Tab ── */}
