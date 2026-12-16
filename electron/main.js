@@ -8,7 +8,7 @@ const net = require('net');
 const fs = require('fs');
 
 // ── Config ──────────────────────────────────────────────────────────────────
-const PORT = process.env.PORT || 3001;
+const PORT = process.env.PORT || 47101;
 const SERVER_URL = `http://localhost:${PORT}`;
 const IS_DEV = !app.isPackaged;
 const SERVER_ENTRY = IS_DEV

@@ -34,7 +34,8 @@ const PayloadPage = () => {
   const [serverUrls, setServerUrls] = useState(() => {
     const host = window.location.hostname;
     const protocol = window.location.protocol;
-    return [`${protocol}//${host}:3001`];
+    const port = window.location.port && window.location.port !== '5173' ? window.location.port : '47101';
+    return [`${protocol}//${host}:${port}`];
   });
   const [platform, setPlatform] = useState('windows');
   const [interval, setIntervalVal] = useState(10);

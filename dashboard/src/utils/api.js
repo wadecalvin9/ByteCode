@@ -1,5 +1,5 @@
 export const API_BASE = window.location.hostname === 'localhost' && window.location.port === '5173' 
-  ? 'http://localhost:3001/api' 
+  ? 'http://localhost:47101/api' 
   : '/api';
 
 export const apiFetch = async (endpoint, options = {}) => {

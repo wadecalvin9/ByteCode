@@ -58,7 +58,7 @@ async function glitchIntro() {
 program
   .command('start')
   .description('Start the ByteCode C2 Server and Dashboard')
-  .option('-p, --port <number>', 'Port to run the server on', '3001')
+  .option('-p, --port <number>', 'Port to run the server on', '47101')
   .action(async (options) => {
     await glitchIntro();
 
