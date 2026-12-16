@@ -11,6 +11,7 @@ import {
   Settings,
   Monitor,
   CornerDownLeft,
+  Wrench,
 } from 'lucide-react';
 import { agentsApi } from '../utils/api';
 
@@ -20,6 +21,7 @@ const NAV_COMMANDS = [
   { id: 'nav-payloads',  label: 'Go to Payload Builder', category: 'Navigation', path: '/payloads', icon: Cpu },
   { id: 'nav-tasks',     label: 'Go to Task Manager',    category: 'Navigation', path: '/tasks',    icon: Terminal },
   { id: 'nav-network',   label: 'Go to Network Map',     category: 'Navigation', path: '/network',  icon: Globe },
+  { id: 'nav-tools',     label: 'Go to Tools & Marketplace', category: 'Navigation', path: '/tools', icon: Wrench },
   { id: 'nav-data',      label: 'Go to Data Explorer',   category: 'Navigation', path: '/data',     icon: Database },
   { id: 'nav-settings',  label: 'Go to Settings',        category: 'Navigation', path: '/settings', icon: Settings },
 ];

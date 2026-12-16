@@ -36,6 +36,7 @@ app.use('/api/auth', require('./routes/auth'));
 app.use('/api/agents', require('./routes/agents'));
 app.use('/api/tasks', require('./routes/tasks'));
 app.use('/api/payloads', require('./routes/payloads'));
+app.use('/api/tools', require('./routes/tools'));
 
 // Health check
 app.get('/api/health', (req, res) => {
@@ -52,10 +53,11 @@ app.get('/api/health', (req, res) => {
 // Locate dashboard/dist relative to this file
 const distPath = path.join(__dirname, '../../dashboard/dist');
 app.use(express.static(distPath));
+const { getExfilDir } = require('./config/paths');
 app.use('/exfiltrated', require('./middleware/auth').verifyToken, (req, res, next) => {
   console.log(`[DOWNLOAD] Request for exfiltrated file: ${req.url}`);
   next();
-}, express.static(path.join(__dirname, '../exfiltrated_files')));
+}, express.static(getExfilDir()));
 
 // Catch-all for SPA routing (must be after /api routes)
 app.get('*', (req, res, next) => {

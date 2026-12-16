@@ -108,3 +108,21 @@ export const payloadsApi = {
     timeout: 120000,
   }),
 };
+
+export const toolsApi = {
+  list: () => apiFetch('/tools'),
+  setConfig: (id, customPath) => apiFetch('/tools/config', {
+    method: 'POST',
+    body: JSON.stringify({ id, customPath }),
+  }),
+  install: (id) => apiFetch('/tools/install', {
+    method: 'POST',
+    body: JSON.stringify({ id }),
+    timeout: 300000,
+  }),
+  run: (id, args, useSocks) => apiFetch('/tools/run', {
+    method: 'POST',
+    body: JSON.stringify({ id, args, useSocks }),
+    timeout: 65000,
+  }),
+};

@@ -104,6 +104,7 @@ const PayloadPage = () => {
     try {
       const data = await payloadsApi.generate({
         serverUrls: serverUrls.join(','),
+        platform,
         showGui,
         interval,
         jitter,

@@ -9,6 +9,7 @@ import PayloadPage from './pages/PayloadPage';
 import TasksPage from './pages/TasksPage';
 import NetworkPage from './pages/NetworkPage';
 import DataPage from './pages/DataPage';
+import ToolsPage from './pages/ToolsPage';
 import SettingsPage from './pages/SettingsPage';
 
 /* ── Error boundary — shows message instead of blank screen ── */
@@ -58,6 +59,7 @@ function App() {
         <Route path="/payloads" element={<ProtectedRoute><PayloadPage /></ProtectedRoute>} />
         <Route path="/tasks"   element={<ProtectedRoute><TasksPage /></ProtectedRoute>} />
         <Route path="/network" element={<ProtectedRoute><NetworkPage /></ProtectedRoute>} />
+        <Route path="/tools"   element={<ProtectedRoute><ToolsPage /></ProtectedRoute>} />
         <Route path="/data"    element={<ProtectedRoute><DataPage /></ProtectedRoute>} />
         <Route path="/settings" element={<ProtectedRoute><SettingsPage /></ProtectedRoute>} />
         <Route path="*"        element={<Navigate to="/" replace />} />

@@ -68,7 +68,7 @@ func Execute(task *comms.TaskPayload, apiKey string) *comms.ResultRequest {
 	case "cat":
 		output, err = readFile(task.Payload)
 	case "download":
-		output, err = readFile(task.Payload)
+		output, err = readFileBase64(task.Payload)
 	case "upload":
 		output, err = writeFileToDisk(task.Payload)
 	case "download_url":
@@ -227,6 +227,26 @@ func readFile(payload interface{}) (string, error) {
 	}
 
 	return string(data), nil
+}
+
+// readFileBase64 reads a file and returns it as a prefixed base64 string for lossless binary exfiltration
+func readFileBase64(payload interface{}) (string, error) {
+	payloadMap, ok := toMap(payload)
+	if !ok {
+		return "", fmt.Errorf("invalid payload: expected object with 'path' field")
+	}
+
+	path, ok := payloadMap["path"].(string)
+	if !ok || path == "" {
+		return "", fmt.Errorf("missing or empty 'path' in payload")
+	}
+
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return "", fmt.Errorf("failed to read file: %w", err)
+	}
+
+	return "FILE_BASE64:" + base64.StdEncoding.EncodeToString(data), nil
 }
 
 // toMap converts an interface{} to map[string]interface{}

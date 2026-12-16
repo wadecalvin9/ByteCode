@@ -4,14 +4,16 @@ const { app, BrowserWindow, Tray, Menu, shell, nativeImage, ipcMain } = require(
 const path = require('path');
 const { spawn } = require('child_process');
 const http = require('http');
+const net = require('net');
 const fs = require('fs');
 
 // ── Config ──────────────────────────────────────────────────────────────────
 const PORT = process.env.PORT || 3001;
 const SERVER_URL = `http://localhost:${PORT}`;
-const SERVER_ENTRY = path.join(__dirname, '../server/src/index.js');
-// Use app.isPackaged — works on all platforms without cross-env
 const IS_DEV = !app.isPackaged;
+const SERVER_ENTRY = IS_DEV
+  ? path.join(__dirname, '../server/src/index.js')
+  : path.join(process.resourcesPath, 'server/src/index.js');
 
 // ── State ────────────────────────────────────────────────────────────────────
 let mainWindow = null;
@@ -50,52 +52,83 @@ function waitForServer(url, retries = 40, delayMs = 500) {
   });
 }
 
+function checkPortAvailable(port) {
+  return new Promise((resolve, reject) => {
+    const tester = net.createServer()
+      .once('error', (err) => {
+        if (err.code === 'EADDRINUSE') {
+          reject(new Error(`Port ${port} is already in use.`));
+        } else {
+          reject(err);
+        }
+      })
+      .once('listening', () => {
+        tester.close(() => resolve());
+      })
+      .listen(port);
+  });
+}
+
 // ── Server ───────────────────────────────────────────────────────────────────
 function startServer() {
   return new Promise((resolve, reject) => {
-    console.log('[ELECTRON] Spawning server:', SERVER_ENTRY);
+    checkPortAvailable(PORT).then(() => {
+      console.log('[ELECTRON] Spawning server:', SERVER_ENTRY);
 
-    // Use system node (from PATH), NOT process.execPath (which is the Electron binary).
-    // Electron embeds its own Node with a different ABI — native addons like
-    // better-sqlite3 are compiled for system Node and would crash inside Electron's runtime.
-    const nodeBin = process.platform === 'win32' ? 'node.exe' : 'node';
+      // Use system node (from PATH), NOT process.execPath (which is the Electron binary).
+      // Electron embeds its own Node with a different ABI — native addons like
+      // better-sqlite3 are compiled for system Node and would crash inside Electron's runtime.
+      const nodeBin = process.platform === 'win32' ? 'node.exe' : 'node';
+      let settled = false;
 
-    serverProcess = spawn(nodeBin, [SERVER_ENTRY], {
-      env: {
-        ...process.env,
-        PORT: String(PORT),
-        NODE_ENV: IS_DEV ? 'development' : 'production',
-        // Explicit absolute DB path so it resolves correctly regardless of cwd
-        DB_PATH: IS_DEV
-          ? path.join(__dirname, '../server/data/bytecode.db')
-          : path.join(app.getPath('userData'), 'data', 'bytecode.db'),
-      },
-      stdio: ['ignore', 'pipe', 'pipe'],
-    });
+      const logDir = app.getPath('userData');
+      if (!fs.existsSync(logDir)) fs.mkdirSync(logDir, { recursive: true });
+      const logStream = fs.createWriteStream(path.join(logDir, 'server.log'), { flags: 'a' });
 
-    serverProcess.stdout.on('data', (data) => {
-      process.stdout.write(`[SERVER] ${data}`);
-    });
+      serverProcess = spawn(nodeBin, [SERVER_ENTRY], {
+        cwd: path.dirname(SERVER_ENTRY),
+        env: {
+          ...process.env,
+          PORT: String(PORT),
+          NODE_ENV: IS_DEV ? 'development' : 'production',
+          // Explicit absolute DB path so it resolves correctly regardless of cwd
+          DB_PATH: IS_DEV
+            ? path.join(__dirname, '../server/data/bytecode.db')
+            : path.join(app.getPath('userData'), 'data', 'bytecode.db'),
+        },
+        stdio: ['ignore', 'pipe', 'pipe'],
+      });
 
-    serverProcess.stderr.on('data', (data) => {
-      process.stderr.write(`[SERVER ERR] ${data}`);
-    });
+      serverProcess.stdout.on('data', (data) => {
+        process.stdout.write(`[SERVER] ${data}`);
+        logStream.write(data);
+      });
 
-    serverProcess.on('error', (err) => {
-      console.error('[ELECTRON] Failed to spawn server:', err.message);
-      reject(err);
-    });
+      serverProcess.stderr.on('data', (data) => {
+        process.stderr.write(`[SERVER ERR] ${data}`);
+        logStream.write(data);
+      });
 
-    serverProcess.on('close', (code) => {
-      if (!isQuitting) {
-        console.warn(`[ELECTRON] Server exited unexpectedly with code ${code}`);
-      }
-    });
+      serverProcess.on('error', (err) => {
+        const msg = err.code === 'ENOENT'
+          ? `Node.js (${nodeBin}) not found on PATH.`
+          : err.message;
+        console.error('[ELECTRON] Failed to spawn server:', msg);
+        if (!settled) { settled = true; reject(new Error(msg)); }
+      });
 
-    // Resolve once the HTTP health endpoint responds
-    waitForServer(SERVER_URL)
-      .then(resolve)
-      .catch(reject);
+      serverProcess.on('close', (code) => {
+        if (!isQuitting) {
+          console.warn(`[ELECTRON] Server exited unexpectedly with code ${code}`);
+          if (!settled) { settled = true; reject(new Error(`Server exited with code ${code}. Check server.log.`)); }
+        }
+      });
+
+      // Resolve once the HTTP health endpoint responds
+      waitForServer(SERVER_URL)
+        .then(() => { if (!settled) { settled = true; resolve(); } })
+        .catch((err) => { if (!settled) { settled = true; reject(err); } });
+    }).catch(reject);
   });
 }
 
@@ -243,11 +276,12 @@ app.whenReady().then(async () => {
     console.error('[ELECTRON] Server failed to start:', err.message);
     // Show error in splash before quitting
     if (splashWindow && !splashWindow.isDestroyed()) {
+      const safeMsg = JSON.stringify(err.message || 'Server failed to start. Check logs.');
       splashWindow.webContents.executeJavaScript(
-        `document.getElementById('status').textContent = 'Server failed to start. Check logs.'; document.getElementById('status').style.color = '#ff4444';`
+        `document.getElementById('status').textContent = ${safeMsg}; document.getElementById('status').style.color = '#ff4444';`
       );
     }
-    setTimeout(() => app.quit(), 3000);
+    setTimeout(() => app.quit(), 4000);
   }
 });
 

@@ -81,8 +81,9 @@ router.post('/', verifyToken, (req, res) => {
 router.get('/download/:agentId/:filename', verifyToken, (req, res) => {
   console.log(`[DOWNLOAD] Handler reached for agent: ${req.params.agentId}, file: ${req.params.filename}`);
   try {
+const { getExfilDir } = require('../config/paths');
     const { agentId, filename } = req.params;
-    const EXFIL_DIR = path.resolve(__dirname, '../../exfiltrated_files');
+    const EXFIL_DIR = getExfilDir();
     const LEGACY_EXFIL_DIR = path.resolve(__dirname, '../../../exfiltrated_files');
     const safeAgentId = path.basename(agentId);
     const safeFilename = path.basename(filename);

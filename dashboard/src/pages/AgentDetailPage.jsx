@@ -108,6 +108,9 @@ const AgentDetailPage = () => {
   const [inspectorWidth, setInspectorWidth] = useState(() => Number(localStorage.getItem('bytecode_inspector_width')) || 224);
   const [resizingInspector, setResizingInspector] = useState(false);
   const [isMonitoring, setIsMonitoring] = useState(false);
+  const [screenWatch, setScreenWatch] = useState(false);
+  const [screenIntervalMs, setScreenIntervalMs] = useState(5000);
+  const [screenZoom, setScreenZoom] = useState('fit');
   const [localEntries, setLocalEntries] = useState([]);
   const [consoleFilter, setConsoleFilter] = useState('');
   const [confirmState, setConfirmState] = useState({ open: false, title: '', message: '', confirmLabel: 'Confirm', onConfirm: null });
@@ -117,6 +120,8 @@ const AgentDetailPage = () => {
 
   const lastResultsLength = useRef(0);
   const resultEndRef = useRef(null);
+  const pendingDownloadsRef = useRef(new Map());
+  const [downloadingPath, setDownloadingPath] = useState(null);
 
   const addToast = useCallback((title, type = 'info') => {
     const toastId = `${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
@@ -155,6 +160,39 @@ const AgentDetailPage = () => {
             addToast(`Task ${typeStr || 'action'} failed`, 'error');
           }
         });
+
+        // Auto-trigger browser download for files requested from the Files tab
+        for (const [dlTaskId, dlInfo] of pendingDownloadsRef.current.entries()) {
+          const dlRes = results.find(r => String(r.task_id) === String(dlTaskId));
+          if (!dlRes) {
+            if (Date.now() - dlInfo.startedAt > 30000) {
+              pendingDownloadsRef.current.delete(dlTaskId);
+              setDownloadingPath(curr => (curr === dlInfo.path ? null : curr));
+              addToast(`Download timed out for ${dlInfo.filename} (check if agent is online)`, 'error');
+            }
+            continue;
+          }
+          pendingDownloadsRef.current.delete(dlTaskId);
+          setDownloadingPath(curr => (curr === dlInfo.path ? null : curr));
+
+          if (dlRes.status === 'success' && dlRes.output) {
+            if (dlRes.output.startsWith('FILE_EXFILTRATED:')) {
+              const fullPath = dlRes.output.replace('FILE_EXFILTRATED:', '');
+              const fileBasename = fullPath.split(/[\\/]/).pop();
+              tasksApi.download(id, fileBasename)
+                .then(async (resp) => {
+                  if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+                  const blob = await resp.blob();
+                  triggerBlobDownload(blob, dlInfo.filename);
+                })
+                .catch((err) => addToast(`Download failed: ${err.message}`, 'error'));
+            } else {
+              triggerBlobDownload(new Blob([dlRes.output], { type: 'application/octet-stream' }), dlInfo.filename);
+            }
+          } else {
+            addToast(dlRes.error || `Failed to download ${dlInfo.filename}`, 'error');
+          }
+        }
 
         return prev.filter(pt => {
           const isCompleted = results.some(r => String(r.task_id) === String(pt.id));
@@ -243,7 +281,15 @@ const AgentDetailPage = () => {
   }, [resizingInspector]);
 
   useEffect(() => {
-    const tabOrder = ['console', 'pty', 'processes', 'network', 'files', 'bof'];
+    if (!screenWatch || activeTab !== 'screen') return;
+    const timer = setInterval(() => {
+      handleQuickAction('screenshot', {});
+    }, screenIntervalMs);
+    return () => clearInterval(timer);
+  }, [screenWatch, screenIntervalMs, activeTab, handleQuickAction]);
+
+  useEffect(() => {
+    const tabOrder = ['console', 'pty', 'processes', 'network', 'files', 'screen', 'bof'];
     const onKeyDown = (e) => {
       if (!(e.ctrlKey || e.metaKey)) return;
       const key = e.key.toLowerCase();
@@ -255,7 +301,7 @@ const AgentDetailPage = () => {
         const now = new Date().toISOString();
         localStorage.setItem(`bytecode_clear_${id}`, now);
         setClearedAt(now);
-      } else if (['1', '2', '3', '4', '5', '6'].includes(key)) {
+      } else if (['1', '2', '3', '4', '5', '6', '7'].includes(key)) {
         e.preventDefault();
         setActiveTab(tabOrder[Number(key) - 1]);
       }
@@ -512,6 +558,16 @@ const AgentDetailPage = () => {
     catch { return null; }
   }, [results]);
 
+  const latestScreenshot = useMemo(() => {
+    const res = [...results].reverse().find(r => r.output && r.output.startsWith('SCREENSHOT:'));
+    if (!res) return null;
+    return {
+      dataUri: res.output.replace('SCREENSHOT:', ''),
+      createdAt: res.created_at,
+      id: res.id,
+    };
+  }, [results]);
+
   const getLatestLsResult = () => {
     const lsRes = [...results].reverse().find(r => r.task_type === 'ls_json' && r.status === 'success');
     if (!lsRes) return null;
@@ -751,6 +807,7 @@ const AgentDetailPage = () => {
               { id: 'processes', label: 'Processes', icon: Cpu },
               { id: 'network', label: 'Network', icon: Globe },
               { id: 'files', label: 'Files', icon: Folder },
+              { id: 'screen', label: 'Screen', icon: Monitor },
               { id: 'bof', label: 'BOF Runner', icon: Zap },
             ].map(tab => (
               <button key={tab.id} onClick={() => setActiveTab(tab.id)}
@@ -887,6 +944,14 @@ const AgentDetailPage = () => {
                 <input type="text" placeholder="Search processes..." value={psSearchQuery} onChange={e => setPsSearchQuery(e.target.value)} className="input" style={{ flex: 1 }} />
                 <button
                   type="button"
+                  onClick={() => handleQuickAction('revert_self', {})}
+                  className="btn btn-secondary"
+                  title="Revert impersonated token back to self"
+                >
+                  <MousePointer2 size={13} /> Revert Token
+                </button>
+                <button
+                  type="button"
                   onClick={() => setIsMonitoring(v => !v)}
                   className={isMonitoring ? 'btn btn-primary' : 'btn btn-secondary'}
                   title="Auto-refresh every 5s"
@@ -917,7 +982,12 @@ const AgentDetailPage = () => {
                           <td style={{ fontFamily: 'var(--font-mono)', color: 'var(--color-text-muted)' }}>{proc.ppid || '—'}</td>
                           <td style={{ fontFamily: 'var(--font-mono)', color: 'var(--color-text-muted)' }}>{proc.threads || '—'}</td>
                           <td>
-                            <button onClick={() => handleQuickAction('kill', { pid: proc.pid })} className="btn btn-danger" style={{ padding: '3px 8px', fontSize: 10 }}>Kill</button>
+                            <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                              <button onClick={() => handleQuickAction('impersonate', { pid: proc.pid })} className="btn btn-secondary" style={{ padding: '3px 8px', fontSize: 10 }} title="Impersonate process token">
+                                <ShieldCheck size={11} /> Impersonate
+                              </button>
+                              <button onClick={() => handleQuickAction('kill', { pid: proc.pid })} className="btn btn-danger" style={{ padding: '3px 8px', fontSize: 10 }}>Kill</button>
+                            </div>
                           </td>
                         </tr>
                       ))
@@ -1062,14 +1132,14 @@ const AgentDetailPage = () => {
                 );
               })()}
 
-              <div className="card scroll-area" style={{ flex: 1, minHeight: 0 }}>
-                <table className="dash-table">
+              <div className="card scroll-area" style={{ flex: 1, minHeight: 0, overflowX: 'auto' }}>
+                <table className="dash-table" style={{ width: '100%' }}>
                   <thead>
                     <tr>
                       <th onClick={() => toggleSort(setFileSort, 'name')} style={{ cursor: 'pointer' }}>Name{sortArrow(fileSort, 'name')}</th>
-                      <th onClick={() => toggleSort(setFileSort, 'size')} style={{ cursor: 'pointer' }}>Size{sortArrow(fileSort, 'size')}</th>
-                      <th onClick={() => toggleSort(setFileSort, 'is_dir')} style={{ cursor: 'pointer' }}>Type{sortArrow(fileSort, 'is_dir')}</th>
-                      <th style={{ textAlign: 'right', paddingRight: 16 }}>Actions</th>
+                      <th onClick={() => toggleSort(setFileSort, 'size')} style={{ cursor: 'pointer', width: 90 }}>Size{sortArrow(fileSort, 'size')}</th>
+                      <th onClick={() => toggleSort(setFileSort, 'is_dir')} style={{ cursor: 'pointer', width: 70 }}>Type{sortArrow(fileSort, 'is_dir')}</th>
+                      <th style={{ textAlign: 'right', paddingRight: 12, width: 210 }}>Actions</th>
                     </tr>
                   </thead>
                   <tbody>
@@ -1078,10 +1148,10 @@ const AgentDetailPage = () => {
                         const fullFilePath = joinPath(getLatestLsResult().path, file.name);
                         return (
                           <tr key={i} onClick={() => file.is_dir && handleQuickAction('ls', { path: fullFilePath })} style={{ cursor: file.is_dir ? 'pointer' : 'default' }}>
-                            <td style={{ fontWeight: 500, color: file.is_dir ? 'var(--color-primary)' : 'var(--color-text)' }}>
+                            <td style={{ fontWeight: 500, color: file.is_dir ? 'var(--color-primary)' : 'var(--color-text)', maxWidth: 260, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }} title={file.name}>
                               <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
-                                {file.is_dir ? <Folder size={13} style={{ color: 'var(--color-primary)' }} /> : <FileText size={13} style={{ color: 'var(--color-text-muted)' }} />}
-                                {file.name}
+                                {file.is_dir ? <Folder size={13} style={{ color: 'var(--color-primary)', flexShrink: 0 }} /> : <FileText size={13} style={{ color: 'var(--color-text-muted)', flexShrink: 0 }} />}
+                                <span style={{ overflow: 'hidden', textOverflow: 'ellipsis' }}>{file.name}</span>
                               </span>
                             </td>
                             <td style={{ fontFamily: 'var(--font-mono)', color: 'var(--color-text-muted)' }}>{file.size || '—'}</td>
@@ -1097,8 +1167,25 @@ const AgentDetailPage = () => {
                                     <button onClick={(e) => { e.stopPropagation(); handleQuickAction('cat', { path: fullFilePath }); setActiveTab('console'); }} className="btn btn-secondary" style={{ padding: '3px 8px', fontSize: 10 }} title="View text content">
                                       View
                                     </button>
-                                    <button onClick={(e) => { e.stopPropagation(); handleQuickAction('download', { path: fullFilePath }); }} className="btn btn-primary" style={{ padding: '3px 8px', fontSize: 10, display: 'flex', alignItems: 'center', gap: 4 }} title="Exfiltrate & Download file">
-                                      <Download size={11} /> Download
+                                    <button
+                                      disabled={downloadingPath === fullFilePath}
+                                      onClick={async (e) => {
+                                        e.stopPropagation();
+                                        setDownloadingPath(fullFilePath);
+                                        const res = await handleQuickAction('download', { path: fullFilePath });
+                                        const taskId = res?.task?.id || res?.id;
+                                        if (taskId) {
+                                          pendingDownloadsRef.current.set(taskId, { path: fullFilePath, filename: file.name, startedAt: Date.now() });
+                                        } else {
+                                          setDownloadingPath(null);
+                                        }
+                                      }}
+                                      className="btn btn-primary"
+                                      style={{ padding: '3px 8px', fontSize: 10, display: 'flex', alignItems: 'center', gap: 4, opacity: downloadingPath === fullFilePath ? 0.6 : 1 }}
+                                      title="Exfiltrate & Download file"
+                                    >
+                                      {downloadingPath === fullFilePath ? <Loader2 size={11} style={{ animation: 'spin 1s linear infinite' }} /> : <Download size={11} />}
+                                      {downloadingPath === fullFilePath ? 'Fetching...' : 'Download'}
                                     </button>
                                   </>
                                 )}
@@ -1127,6 +1214,87 @@ const AgentDetailPage = () => {
                     )}
                   </tbody>
                 </table>
+              </div>
+            </div>
+          )}
+
+          {/* ── Live Screen Viewer Tab ── */}
+          {activeTab === 'screen' && (
+            <div style={{ flex: 1, display: 'flex', flexDirection: 'column', overflow: 'hidden', minHeight: 0, padding: 16, gap: 12 }}>
+              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10 }}>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                  <button type="button" onClick={() => handleQuickAction('screenshot', {})} className="btn btn-primary">
+                    <Monitor size={13} /> Capture Now
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setScreenWatch(v => !v)}
+                    className={screenWatch ? 'btn btn-primary' : 'btn btn-secondary'}
+                  >
+                    <ActivityIcon size={13} /> Live Watch: {screenWatch ? 'On' : 'Off'}
+                  </button>
+                  <select
+                    value={screenIntervalMs}
+                    onChange={(e) => setScreenIntervalMs(Number(e.target.value))}
+                    style={{ background: 'var(--color-surface-raised)', border: '1px solid var(--color-border)', borderRadius: 4, color: 'var(--color-text)', fontSize: 11, padding: '4px 8px', outline: 'none' }}
+                  >
+                    <option value={3000}>Every 3s</option>
+                    <option value={5000}>Every 5s</option>
+                    <option value={10000}>Every 10s</option>
+                  </select>
+                </div>
+
+                <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                  {latestScreenshot && (
+                    <span style={{ fontSize: 11, fontFamily: 'var(--font-mono)', color: 'var(--color-text-muted)' }}>
+                      Captured {format(new Date(latestScreenshot.createdAt), 'HH:mm:ss')}
+                    </span>
+                  )}
+                  <select
+                    value={screenZoom}
+                    onChange={(e) => setScreenZoom(e.target.value)}
+                    style={{ background: 'var(--color-surface-raised)', border: '1px solid var(--color-border)', borderRadius: 4, color: 'var(--color-text)', fontSize: 11, padding: '4px 8px', outline: 'none' }}
+                  >
+                    <option value="fit">Fit Window</option>
+                    <option value="100">100%</option>
+                    <option value="150">150%</option>
+                  </select>
+                  {latestScreenshot && (
+                    <button
+                      type="button"
+                      onClick={async () => {
+                        const res = await fetch(latestScreenshot.dataUri);
+                        const blob = await res.blob();
+                        triggerBlobDownload(blob, `screen_${agent.hostname}_${Date.now()}.png`);
+                      }}
+                      className="btn btn-secondary"
+                    >
+                      <Download size={12} /> Save PNG
+                    </button>
+                  )}
+                </div>
+              </div>
+
+              <div className="card scroll-area" style={{ flex: 1, minHeight: 0, display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 12, background: '#06080b' }}>
+                {latestScreenshot ? (
+                  <img
+                    src={latestScreenshot.dataUri}
+                    alt="Live target screen"
+                    style={{
+                      maxWidth: screenZoom === 'fit' ? '100%' : 'none',
+                      maxHeight: screenZoom === 'fit' ? '100%' : 'none',
+                      width: screenZoom === '150' ? '150%' : screenZoom === '100' ? 'auto' : undefined,
+                      borderRadius: 4,
+                      border: '1px solid var(--color-border)',
+                      objectFit: 'contain',
+                    }}
+                  />
+                ) : (
+                  <div style={{ textAlign: 'center', color: 'var(--color-text-dim)' }}>
+                    <Monitor size={32} style={{ margin: '0 auto 8px', opacity: 0.35 }} />
+                    <p style={{ fontSize: 12 }}>No screen capture yet. Click &quot;Capture Now&quot; or enable Live Watch.</p>
+                  </div>
+                )}
               </div>
             </div>
           )}

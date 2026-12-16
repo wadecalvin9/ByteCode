@@ -8,8 +8,12 @@ const crypto = require('crypto');
 const { verifyToken } = require('../middleware/auth');
 const { PSK } = require('../config/crypto');
 
-// Directory for generated payloads
-const PAYLOAD_DIR = path.join(__dirname, '../../payloads');
+// Directory for generated payloads (writable userData/data/payloads in Electron prod)
+const PAYLOAD_DIR = process.env.PAYLOAD_DIR || (
+  process.env.DB_PATH
+    ? path.join(path.dirname(process.env.DB_PATH), 'payloads')
+    : path.join(__dirname, '../../payloads')
+);
 if (!fs.existsSync(PAYLOAD_DIR)) {
   fs.mkdirSync(PAYLOAD_DIR, { recursive: true });
 }
@@ -34,6 +38,7 @@ router.post('/generate', verifyToken, async (req, res) => {
   const { 
     serverUrls, 
     serverUrl,
+    platform = 'windows',
     showGui, 
     interval = 10, 
     jitter = 15,
@@ -43,6 +48,7 @@ router.post('/generate', verifyToken, async (req, res) => {
     workHours
   } = req.body;
 
+  const targetOs = platform === 'linux' ? 'linux' : 'windows';
   const finalUrls = serverUrls || serverUrl;
 
   if (!finalUrls) {
@@ -55,11 +61,15 @@ router.post('/generate', verifyToken, async (req, res) => {
   const payloadId = uuidv4();
   // Ensure we use the custom name if provided, otherwise a default
   const baseName = agentName.replace(/[^a-zA-Z0-9_-]/g, '') || 'bytecode-agent';
-  const outputName = `${baseName}-${payloadId.slice(0, 8)}.exe`;
+  const ext = targetOs === 'windows' ? '.exe' : '';
+  const outputName = `${baseName}-${payloadId.slice(0, 8)}${ext}`;
   const outputPath = path.join(PAYLOAD_DIR, outputName);
   
   // Path to the agent source
   const agentSourceDir = path.join(__dirname, '../../../agent');
+  if (!fs.existsSync(agentSourceDir)) {
+    return res.status(500).json({ error: `Agent source directory not found at ${agentSourceDir}` });
+  }
   
   // Calculate BeaconMax based on jitter %
   const beaconMin = parseInt(interval);
@@ -86,19 +96,28 @@ router.post('/generate', verifyToken, async (req, res) => {
   
   if (showGui) {
     ldflags += ` -X 'bytecode-agent/internal/config.DebugMode=true'`;
-  } else {
+  } else if (targetOs === 'windows') {
     ldflags += ` -H=windowsgui`;
   }
 
   const goArgs = ['build', `-ldflags=${ldflags}`, '-o', outputPath, './cmd/agent'];
+  const buildEnv = {
+    ...process.env,
+    GOOS: targetOs,
+    GOARCH: 'amd64',
+    CGO_ENABLED: '0',
+  };
 
-  console.log(`[PAYLOAD] Generating: ${outputName} for ${finalUrls} (GUI: ${showGui})`);
+  console.log(`[PAYLOAD] Generating: ${outputName} (${targetOs}/amd64) for ${finalUrls} (GUI: ${showGui})`);
 
-  execFile('go', goArgs, { cwd: agentSourceDir }, (error, stdout, stderr) => {
+  execFile('go', goArgs, { cwd: agentSourceDir, env: buildEnv }, (error, stdout, stderr) => {
     if (error) {
-      console.error(`[PAYLOAD] Build error: ${stderr}`);
+      const detail = error.code === 'ENOENT'
+        ? 'Go compiler (go) not found on PATH. Install Go to use Payload Builder.'
+        : (stderr || error.message || '').trim();
+      console.error(`[PAYLOAD] Build error: ${detail}`);
       return res.status(500).json({ 
-        error: 'Build failed', 
+        error: detail ? `Build failed: ${detail}` : 'Build failed', 
         details: stderr 
       });
     }

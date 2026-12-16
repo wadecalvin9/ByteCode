@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"os"
 	"strings"
+	"sync"
 	"time"
 
 	"bytecode-agent/internal/windows"
@@ -29,6 +30,8 @@ type Config struct {
 	EncryptionKey []byte
 	Jitter        int
 	WorkHours     WorkHours
+	mu            sync.RWMutex
+	masked        bool
 }
 
 type WorkHours struct {
@@ -104,16 +107,41 @@ func Load() *Config {
 	return cfg
 }
 
-// GetServerURL returns the currently active server URL
+// GetServerURL returns the currently active server URL (unmasked if currently masked)
 func (c *Config) GetServerURL() string {
+	c.mu.RLock()
+	defer c.mu.RUnlock()
 	if len(c.ServerURLs) == 0 {
 		return ""
 	}
-	return c.ServerURLs[c.CurrentURLIdx]
+	raw := c.ServerURLs[c.CurrentURLIdx]
+	if !c.masked {
+		return raw
+	}
+	b := []byte(raw)
+	windows.MaskMemory(b, 0x42)
+	return string(b)
+}
+
+// GetEncryptionKey returns a copy of the active encryption key (unmasked if currently masked)
+func (c *Config) GetEncryptionKey() []byte {
+	c.mu.RLock()
+	defer c.mu.RUnlock()
+	if len(c.EncryptionKey) == 0 {
+		return nil
+	}
+	out := make([]byte, len(c.EncryptionKey))
+	copy(out, c.EncryptionKey)
+	if c.masked {
+		windows.MaskMemory(out, 0x42)
+	}
+	return out
 }
 
 // RotateServer moves to the next available C2 server
 func (c *Config) RotateServer() {
+	c.mu.Lock()
+	defer c.mu.Unlock()
 	if len(c.ServerURLs) > 1 {
 		c.CurrentURLIdx = (c.CurrentURLIdx + 1) % len(c.ServerURLs)
 	}
@@ -121,26 +149,38 @@ func (c *Config) RotateServer() {
 
 // Mask protects sensitive config in memory
 func (c *Config) Mask() {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.masked {
+		return
+	}
 	key := byte(0x42)
 	windows.MaskMemory(c.EncryptionKey, key)
-	
+
 	for i := range c.ServerURLs {
 		b := []byte(c.ServerURLs[i])
 		windows.MaskMemory(b, key)
 		c.ServerURLs[i] = string(b)
 	}
+	c.masked = true
 }
 
 // Unmask restores config for use
 func (c *Config) Unmask() {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if !c.masked {
+		return
+	}
 	key := byte(0x42)
 	windows.MaskMemory(c.EncryptionKey, key)
-	
+
 	for i := range c.ServerURLs {
 		b := []byte(c.ServerURLs[i])
 		windows.MaskMemory(b, key)
 		c.ServerURLs[i] = string(b)
 	}
+	c.masked = false
 }
 
 func FetchDiscoveryURL(url string) (string, error) {

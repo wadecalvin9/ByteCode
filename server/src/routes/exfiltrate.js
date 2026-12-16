@@ -6,7 +6,8 @@ const { verifyAgentKey } = require('../middleware/agentAuth');
 const Result = require('../models/result');
 const Task = require('../models/task');
 
-const EXFIL_DIR = path.join(__dirname, '../../exfiltrated_files');
+const { getExfilDir } = require('../config/paths');
+const EXFIL_DIR = getExfilDir();
 
 // Ensure directory exists
 if (!fs.existsSync(EXFIL_DIR)) {

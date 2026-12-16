@@ -70,8 +70,29 @@
     ],
     "extraResources": [
       {
+        "from": "server/src",
+        "to": "server/src",
+        "filter": [
+          "**/*"
+        ]
+      },
+      {
         "from": "server/node_modules",
         "to": "server/node_modules",
+        "filter": [
+          "**/*"
+        ]
+      },
+      {
+        "from": "dashboard/dist",
+        "to": "dashboard/dist",
+        "filter": [
+          "**/*"
+        ]
+      },
+      {
+        "from": "agent",
+        "to": "agent",
         "filter": [
           "**/*"
         ]

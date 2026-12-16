@@ -20,21 +20,40 @@ func Loop(client *comms.Client, wsClient *comms.WSClient, cfg *config.Config) er
 	log.Println("[BEACON] Starting beacon loop...")
 	log.Printf("[BEACON] Interval: %d-%ds (jitter)\n", cfg.BeaconMin, cfg.BeaconMax)
 
+	stopWS := make(chan struct{})
+	defer close(stopWS)
+
 	// Start WebSocket connection in background
 	go func() {
 		for {
+			select {
+			case <-stopWS:
+				return
+			default:
+			}
 			err := wsClient.Connect()
 			if err == nil {
-				// Wait for connection to close
+				// Wait for connection to close or loop exit
 				for {
-					if wsClient.Conn == nil {
-						break
+					select {
+					case <-stopWS:
+						wsClient.PtyManager.CloseAll()
+						wsClient.SocksManager.CloseAll()
+						return
+					case <-time.After(5 * time.Second):
+						if wsClient.Conn == nil {
+							goto reconnect
+						}
 					}
-					time.Sleep(5 * time.Second)
 				}
 			}
+		reconnect:
 			log.Printf("[WS] Disconnected, retrying in 10s...\n")
-			time.Sleep(10 * time.Second)
+			select {
+			case <-stopWS:
+				return
+			case <-time.After(10 * time.Second):
+			}
 		}
 	}()
 

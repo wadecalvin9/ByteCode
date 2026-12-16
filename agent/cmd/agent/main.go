@@ -1,10 +1,10 @@
 package main
 
 import (
+	"errors"
 	"fmt"
 	"log"
 	"os"
-	"strings"
 	"time"
 
 	"bytecode-agent/internal/beacon"
@@ -98,13 +98,10 @@ func main() {
 
 		// Start the beacon loop (now handles both polling and WS)
 		err = beacon.Loop(client, wsClient, cfg)
-		if err != nil && strings.Contains(err.Error(), "403") {
-
-			log.Printf("[WARN] Identity rejected by server (403). Clearing identity and re-registering...\n")
-			os.Remove(cfg.IdentityFile)
-			// Small delay before retry
-			time.Sleep(2 * time.Second)
-			continue
+		if errors.Is(err, comms.ErrTerminated) {
+			log.Println("[EXIT] Agent terminated by server. Removing stale identity and exiting...")
+			_ = os.Remove(cfg.IdentityFile)
+			os.Exit(0)
 		}
 
 		// If loop exited for other reasons, wait and retry

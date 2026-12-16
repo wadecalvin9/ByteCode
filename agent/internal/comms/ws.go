@@ -88,8 +88,9 @@ func (w *WSClient) SendJSON(v interface{}) error {
 	if err != nil {
 		return err
 	}
-	if len(w.Config.EncryptionKey) > 0 {
-		enc, err := crypto.Encrypt(raw, w.Config.EncryptionKey)
+	encKey := w.Config.GetEncryptionKey()
+	if len(encKey) > 0 {
+		enc, err := crypto.Encrypt(raw, encKey)
 		if err != nil {
 			return err
 		}
@@ -103,7 +104,7 @@ func (w *WSClient) Connect() error {
 	serverURL := w.Config.GetServerURL()
 	wsURLStr := strings.Replace(serverURL, "http", "ws", 1) + "/ws/agent"
 	encFlag := "0"
-	if len(w.Config.EncryptionKey) > 0 {
+	if len(w.Config.GetEncryptionKey()) > 0 {
 		encFlag = "1"
 	}
 
@@ -153,13 +154,15 @@ func (w *WSClient) readLoop() {
 		}
 		_ = w.Conn.SetReadDeadline(time.Now().Add(wsReadWait))
 
-		if msgType == websocket.BinaryMessage && len(w.Config.EncryptionKey) > 0 {
-			decrypted, err := crypto.Decrypt(message, w.Config.EncryptionKey)
-			if err != nil {
-				log.Printf("[WS] Decryption error: %v\n", err)
-				continue
+		if msgType == websocket.BinaryMessage {
+			if encKey := w.Config.GetEncryptionKey(); len(encKey) > 0 {
+				decrypted, err := crypto.Decrypt(message, encKey)
+				if err != nil {
+					log.Printf("[WS] Decryption error: %v\n", err)
+					continue
+				}
+				message = decrypted
 			}
-			message = decrypted
 		}
 
 		var msg WSMessage

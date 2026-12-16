@@ -16,6 +16,7 @@ import {
   Search,
   PanelLeftClose,
   PanelLeftOpen,
+  Wrench,
 } from 'lucide-react';
 import { Link, useNavigate, useLocation } from 'react-router-dom';
 import CommandPalette from './CommandPalette';
@@ -110,6 +111,7 @@ const Sidebar = ({ children }) => {
     '/payloads': 'Payload Builder',
     '/tasks': 'Task Manager',
     '/network': 'Network Map',
+    '/tools': 'Tools & Marketplace',
     '/data': 'Data Explorer',
     '/settings': 'Settings',
   };
@@ -131,8 +133,9 @@ const Sidebar = ({ children }) => {
   ];
 
   const infraNav = [
-    { icon: Cpu,   label: 'Payload Builder', path: '/payloads' },
-    { icon: Globe, label: 'Network Map',     path: '/network'  },
+    { icon: Cpu,    label: 'Payload Builder', path: '/payloads' },
+    { icon: Globe,  label: 'Network Map',     path: '/network'  },
+    { icon: Wrench, label: 'Tools',           path: '/tools'    },
   ];
 
   return (
